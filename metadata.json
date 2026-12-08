@@ -1,0 +1,6 @@
+{
+  "name": "DewLeaf",
+  "description": "Fast, clean, AI-shielded DewLeaf Android web browser with multi-threaded downloads, live nature scene, daily uplifting quotes, and Namaz prayer reminders.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

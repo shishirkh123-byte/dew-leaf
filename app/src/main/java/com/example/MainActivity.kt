@@ -1,0 +1,730 @@
+package com.example
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.Display
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.NightsStay
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.download.DownloadStatus
+import com.example.security.configureAppCheck
+import com.example.ui.BrowserViewModel
+import com.example.ui.WebViewCommand
+import com.example.ui.components.AnimatedNatureScene
+import com.example.ui.components.BrowserFloatingDock
+import com.example.ui.components.BrowserMenuSheet
+import com.example.ui.components.BrowserWebViewStage
+import com.example.ui.components.DownloadsBottomSheet
+import com.example.ui.components.HomeOverlayScreen
+import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.NamazReminderBanner
+import com.example.ui.components.PooledWebViewHolder
+import com.example.ui.components.SpringGlassBox
+import com.example.ui.components.TabsBottomSheet
+import com.example.ui.components.WebViewHostCallbacks
+import com.example.ui.theme.LocalNoorGlassPalette
+import com.example.ui.theme.NoorBrowserTheme
+import com.example.update.AppUpdateManager
+import kotlinx.coroutines.delay
+
+class MainActivity : ComponentActivity() {
+    private var incomingUrlState by mutableStateOf<String?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Configure Firebase App Check with launch intent before any UI or ViewModel creation.
+        configureAppCheck(this, intent)
+
+        enableEdgeToEdge()
+        enablePeakDisplayRefreshRate()
+        incomingUrlState = extractIncomingUrl(intent)
+
+        setContent {
+            NoorBrowserApp(initialViewUrl = incomingUrlState)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        configureAppCheck(this, intent)
+        extractIncomingUrl(intent)?.let { url ->
+            incomingUrlState = url
+        }
+    }
+
+    private fun enablePeakDisplayRefreshRate() {
+        runCatching {
+            val displayManager = getSystemService(DisplayManager::class.java)
+            val display: Display? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                this.display ?: displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
+            } else {
+                displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
+            }
+            val bestMode = display?.supportedModes?.maxByOrNull { it.refreshRate }
+            if (bestMode != null) {
+                window.attributes = window.attributes.apply {
+                    preferredDisplayModeId = bestMode.modeId
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        preferredRefreshRate = bestMode.refreshRate
+                    }
+                }
+            }
+        }
+    }
+
+    private fun extractIncomingUrl(intent: Intent?): String? {
+        if (intent?.action == Intent.ACTION_VIEW) {
+            return intent.dataString
+        }
+        return null
+    }
+}
+
+@Composable
+fun NoorBrowserApp(
+    initialViewUrl: String? = null,
+    viewModel: BrowserViewModel = viewModel()
+) {
+    val context = LocalContext.current
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val tabs by viewModel.tabs.collectAsStateWithLifecycle()
+    val activeTabId by viewModel.activeTabId.collectAsStateWithLifecycle()
+    val urlBarText by viewModel.urlBarText.collectAsStateWithLifecycle()
+    val isDesktopSite by viewModel.isDesktopSite.collectAsStateWithLifecycle()
+    val showFindBar by viewModel.showFindBar.collectAsStateWithLifecycle()
+    val findQuery by viewModel.findQuery.collectAsStateWithLifecycle()
+    val quoteIndex by viewModel.quoteIndex.collectAsStateWithLifecycle()
+    val namazSchedule by viewModel.namazSchedule.collectAsStateWithLifecycle()
+    val showNamazBanner by viewModel.showNamazBanner.collectAsStateWithLifecycle()
+    val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+    val aiStatusMessage by viewModel.aiStatusMessage.collectAsStateWithLifecycle()
+    val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+    val history by viewModel.history.collectAsStateWithLifecycle()
+    val downloads by viewModel.downloads.collectAsStateWithLifecycle()
+    val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
+    val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
+
+    val activeTab = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
+    val isHome = activeTab.url.isBlank() && !activeTab.isBlockedPage
+    val hasActiveDownloads = downloads.any {
+        it.status == DownloadStatus.DOWNLOADING ||
+            it.status == DownloadStatus.PROBING ||
+            it.status == DownloadStatus.MERGING
+    }
+
+    var showDownloadsSheet by rememberSaveable { mutableStateOf(false) }
+    var showTabsSheet by rememberSaveable { mutableStateOf(false) }
+    var showMenuSheet by rememberSaveable { mutableStateOf(false) }
+    var fullscreenVideoView by remember { mutableStateOf<View?>(null) }
+    var fullscreenVideoCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    var pendingFileChooserCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+
+    val fileChooserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = pendingFileChooserCallback
+        pendingFileChooserCallback = null
+        if (callback == null) return@rememberLauncherForActivityResult
+
+        val uris: Array<Uri>? = if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val data = result.data!!
+            val clipData = data.clipData
+            if (clipData != null && clipData.itemCount > 0) {
+                Array(clipData.itemCount) { idx -> clipData.getItemAt(idx).uri }
+            } else {
+                WebChromeClient.FileChooserParams.parseResult(result.resultCode, data)
+                    ?: data.data?.let { arrayOf(it) }
+            }
+        } else {
+            null
+        }
+        callback.onReceiveValue(uris)
+    }
+
+    val urlFocusRequester = remember { FocusRequester() }
+
+    val defaultUserAgent = remember {
+        runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault("")
+    }
+    val webViewPoolHolder = remember { PooledWebViewHolder(defaultUserAgent) }
+    val webViewCallbacks = remember {
+        WebViewHostCallbacks(
+            onProgress = { tabId, progress -> viewModel.onWebPageProgress(tabId, progress) },
+            onMetadataUpdate = { tabId, url, title, back, fwd ->
+                viewModel.onWebPageMetadataUpdate(tabId, url, title, back, fwd)
+            },
+            onPageFinished = { tabId, url, title, back, fwd ->
+                viewModel.onWebPageFinished(tabId, url, title, back, fwd)
+            },
+            onInspectDom = { tabId, url, domJson, bitmap ->
+                viewModel.inspectRenderedPage(tabId, url, domJson, bitmap)
+            },
+            onDownloadRequested = { url, disp, mime, ua, referer ->
+                viewModel.startFastDownload(url, disp, mime, ua, referer)
+                showDownloadsSheet = true
+            },
+            onOpenInNewTab = { url -> viewModel.navigateTo(url, inNewTab = true) },
+            onEnterFullscreenVideo = { view, callback ->
+                fullscreenVideoCallback?.onCustomViewHidden()
+                fullscreenVideoView = view
+                fullscreenVideoCallback = callback
+            },
+            onExitFullscreenVideo = {
+                fullscreenVideoView = null
+                fullscreenVideoCallback = null
+            },
+            onOpenFileChooser = { filePathCallback, params ->
+                pendingFileChooserCallback?.onReceiveValue(null)
+                pendingFileChooserCallback = filePathCallback
+                try {
+                    val intent = params?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    fileChooserLauncher.launch(intent)
+                } catch (_: Exception) {
+                    pendingFileChooserCallback = null
+                    filePathCallback.onReceiveValue(null)
+                }
+            },
+            onRendererCrashed = { crashedTabId ->
+                viewModel.recoverFromRendererCrash(crashedTabId)
+            }
+        )
+    }
+    webViewCallbacks.adBlockEnabled = settings.adBlockEnabled
+    webViewCallbacks.aiShieldEnabled = settings.aiShieldEnabled
+
+    DisposableEffect(Unit) {
+        onDispose {
+            pendingFileChooserCallback?.onReceiveValue(null)
+            pendingFileChooserCallback = null
+            fullscreenVideoCallback?.onCustomViewHidden()
+            fullscreenVideoView = null
+            fullscreenVideoCallback = null
+            webViewPoolHolder.disposeAll()
+        }
+    }
+
+    // Pre-warm Chromium & standby WebView right after first frame so first link tap opens with zero cold-start lag
+    LaunchedEffect(Unit) {
+        delay(120)
+        runCatching { webViewPoolHolder.prewarmStandby(context) }
+    }
+
+    // Collect WebView commands continuously so commands are never missed across Home <-> Tab transitions
+    LaunchedEffect(Unit) {
+        viewModel.webViewCommands.collect { cmd ->
+            when (cmd) {
+                is WebViewCommand.LoadUrl -> {
+                    webViewPoolHolder.requestedUrlByTab[cmd.tabId] = cmd.url
+                    webViewPoolHolder.pool[cmd.tabId]?.loadUrl(cmd.url)
+                }
+                is WebViewCommand.GoBack -> webViewPoolHolder.pool[cmd.tabId]?.goBack()
+                is WebViewCommand.GoForward -> webViewPoolHolder.pool[cmd.tabId]?.goForward()
+                is WebViewCommand.Reload -> webViewPoolHolder.pool[cmd.tabId]?.reload()
+                is WebViewCommand.InjectJs -> webViewPoolHolder.pool[cmd.tabId]?.evaluateJavascript(cmd.script, null)
+                is WebViewCommand.FindAll -> {
+                    if (cmd.query.isBlank()) {
+                        webViewPoolHolder.pool[cmd.tabId]?.clearMatches()
+                    } else {
+                        webViewPoolHolder.pool[cmd.tabId]?.findAllAsync(cmd.query)
+                    }
+                }
+                is WebViewCommand.FindNext -> webViewPoolHolder.pool[cmd.tabId]?.findNext(cmd.forward)
+                is WebViewCommand.DisposeTab -> webViewPoolHolder.disposeTab(cmd.tabId)
+            }
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.triggerNamazAlertTest()
+        } else {
+            viewModel.showToast("Notification permission denied; showing in-app alert")
+            viewModel.triggerNamazAlertTest()
+        }
+    }
+
+    LaunchedEffect(initialViewUrl) {
+        if (!initialViewUrl.isNullOrBlank()) {
+            viewModel.navigateTo(initialViewUrl)
+        }
+    }
+
+    BackHandler(enabled = fullscreenVideoView != null || !isHome || showDownloadsSheet || showTabsSheet || showMenuSheet || showFindBar) {
+        when {
+            fullscreenVideoView != null -> {
+                val cb = fullscreenVideoCallback
+                fullscreenVideoView = null
+                fullscreenVideoCallback = null
+                cb?.onCustomViewHidden()
+            }
+            showDownloadsSheet -> showDownloadsSheet = false
+            showTabsSheet -> showTabsSheet = false
+            showMenuSheet -> showMenuSheet = false
+            showFindBar -> viewModel.toggleFindBar()
+            !isHome -> viewModel.navigateBack()
+        }
+    }
+
+    NoorBrowserTheme(
+        isNight = settings.isNightScene,
+        isIncognito = activeTab.isIncognito
+    ) {
+        val palette = LocalNoorGlassPalette.current
+        val showNatureBackdrop = isHome || activeTab.isBlockedPage
+        val isFullscreenVideo = fullscreenVideoView != null
+        val view = LocalView.current
+        SideEffect {
+            val activity = view.context as? Activity
+            val window = activity?.window
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, view)
+                if (isFullscreenVideo) {
+                    controller.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                    if (activity.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+                        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    }
+                } else {
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                    controller.isAppearanceLightStatusBars = !showNatureBackdrop && !settings.isNightScene
+                    if (activity.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+                        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    if (showNatureBackdrop) palette.baseBackground
+                    else if (settings.isNightScene) Color(0xFF0A0F1B)
+                    else Color(0xFFFFFFFF)
+                )
+        ) {
+            // 1. Live GPU Nature Scene (active ONLY on Home / Blocked pages so webpages occupy 100% of screen)
+            if (showNatureBackdrop) {
+                AnimatedNatureScene(
+                    isNight = settings.isNightScene,
+                    animate = true,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // 2. Main vertical shell: Top Bar (Home only) + Full-screen Home/Web Stage + Bottom Dock
+            Column(
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (showNatureBackdrop) {
+                    Box(modifier = Modifier.statusBarsPadding()) {
+                        if (isHome) {
+                            TopBrowserHeader(
+                                isIncognito = activeTab.isIncognito,
+                                isNight = settings.isNightScene,
+                                onHomeClick = { viewModel.goHome() },
+                                onToggleDayNight = { viewModel.toggleDayNightScene() }
+                            )
+                        }
+                    }
+                } else {
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .windowInsetsTopHeight(WindowInsets.statusBars)
+                            .background(if (settings.isNightScene) Color(0xFF0A0F1B) else Color(0xFFFFFFFF))
+                    )
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    if (isHome) {
+                        HomeOverlayScreen(
+                            namazSchedule = namazSchedule,
+                            quote = viewModel.getCurrentQuote(quoteIndex),
+                            quoteRotationCount = quoteIndex,
+                            onTestNamazAlert = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.POST_NOTIFICATIONS
+                                    ) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    viewModel.triggerNamazAlertTest()
+                                }
+                            },
+                            onCycleQuote = { viewModel.cycleQuote() },
+                            onFocusUrlBar = { urlFocusRequester.requestFocus() },
+                            onNavigateUrl = { url -> viewModel.navigateTo(url) },
+                            onOpenDownloads = { showDownloadsSheet = true }
+                        )
+                    } else {
+                        BrowserWebViewStage(
+                            activeTab = activeTab,
+                            poolHolder = webViewPoolHolder,
+                            callbacks = webViewCallbacks,
+                            isDesktopSite = isDesktopSite,
+                            onReturnHome = { viewModel.goHome() }
+                        )
+                    }
+                }
+
+                BrowserFloatingDock(
+                    urlText = urlBarText,
+                    canGoBack = activeTab.canGoBack,
+                    canGoForward = activeTab.canGoForward,
+                    isHome = isHome,
+                    tabCount = tabs.size,
+                    hasActiveDownloads = hasActiveDownloads,
+                    showFindBar = showFindBar,
+                    findQuery = findQuery,
+                    urlFocusRequester = urlFocusRequester,
+                    onUrlChange = { viewModel.onUrlBarTextChanged(it) },
+                    onSubmitUrl = { viewModel.submitUrlOrSearch(urlBarText) },
+                    onReload = { viewModel.reloadCurrentTab() },
+                    onBack = { viewModel.navigateBack() },
+                    onForward = { viewModel.navigateForward() },
+                    onHome = { viewModel.goHome() },
+                    onOpenDownloads = { showDownloadsSheet = true },
+                    onOpenTabs = { showTabsSheet = true },
+                    onOpenMenu = { showMenuSheet = true },
+                    onBookmarkClick = { viewModel.bookmarkCurrentPage() },
+                    onFindQueryChange = { viewModel.updateFindQuery(it) },
+                    onFindNext = { forward -> viewModel.findNext(forward) },
+                    onCloseFindBar = { viewModel.toggleFindBar() }
+                )
+            }
+
+            // 3. Top Namaz Waqt Notification Banner
+            NamazReminderBanner(
+                visible = showNamazBanner,
+                waqtName = namazSchedule.nextWaqt.name,
+                displayTime = namazSchedule.nextWaqt.displayTime,
+                cityName = namazSchedule.city.name,
+                onDismiss = { viewModel.dismissNamazBanner() },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 6.dp)
+            )
+
+            // 4. Subtle Auto-Dismissing Floating Toast / AI Status Notice
+            val overlayToast = toastMessage ?: if (!isHome) aiStatusMessage?.let { "AI Shield notice: $it" } else null
+            AnimatedVisibility(
+                visible = overlayToast != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 136.dp)
+            ) {
+                LiquidGlassCard(
+                    strong = true,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.padding(horizontal = 24.dp)
+                ) {
+                    Text(
+                        text = overlayToast.orEmpty(),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.textPrimary,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                    )
+                }
+            }
+
+            // 5. Bottom Sheets
+            if (showDownloadsSheet) {
+                DownloadsBottomSheet(
+                    downloads = downloads,
+                    onStartDirectDownload = { url -> viewModel.startFastDownload(url) },
+                    onPause = { viewModel.pauseDownload(it) },
+                    onResume = { viewModel.resumeDownload(it) },
+                    onRemove = { viewModel.removeDownload(it) },
+                    onOpenFile = { viewModel.openDownloadedFile(it) },
+                    onDismiss = { showDownloadsSheet = false }
+                )
+            }
+
+            if (showTabsSheet) {
+                TabsBottomSheet(
+                    tabs = tabs,
+                    activeTabId = activeTabId,
+                    onSelectTab = {
+                        viewModel.switchToTab(it)
+                        showTabsSheet = false
+                    },
+                    onCloseTab = { viewModel.closeTab(it) },
+                    onNewTab = { incognito ->
+                        viewModel.createNewTab(incognito = incognito)
+                        showTabsSheet = false
+                    },
+                    onDismiss = { showTabsSheet = false }
+                )
+            }
+
+            if (showMenuSheet) {
+                BrowserMenuSheet(
+                    settings = settings,
+                    isIncognito = activeTab.isIncognito,
+                    isDesktopSite = isDesktopSite,
+                    isCheckingUpdate = isCheckingUpdate,
+                    bookmarks = bookmarks,
+                    history = history,
+                    onToggleIncognito = { viewModel.toggleIncognitoOnNewOrCurrentTab() },
+                    onToggleDesktopSite = { viewModel.toggleDesktopSite() },
+                    onToggleDayNight = { viewModel.toggleDayNightScene() },
+                    onToggleAiShield = { viewModel.toggleAiShield() },
+                    onToggleAdBlock = { viewModel.toggleAdBlock() },
+                    onToggleNamazNotifs = { viewModel.toggleNamazNotifications() },
+                    onOpenFindInPage = { viewModel.toggleFindBar() },
+                    onSelectCity = { viewModel.selectNamazCity(it) },
+                    onOpenUrl = { url -> viewModel.navigateTo(url) },
+                    onDeleteBookmark = { id -> viewModel.removeBookmark(id) },
+                    onClearHistory = { viewModel.clearHistory() },
+                    onCheckForUpdates = { feedUrl ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        viewModel.saveAndCheckUpdateFeed(feedUrl)
+                    },
+                    onDismiss = { showMenuSheet = false }
+                )
+            }
+
+            // 5b. App Update Available Dialog
+            availableUpdate?.let { update ->
+                AlertDialog(
+                    onDismissRequest = {
+                        if (!update.forceUpdate) viewModel.dismissAvailableUpdate()
+                    },
+                    containerColor = palette.glassSheet,
+                    titleContentColor = palette.textPrimary,
+                    textContentColor = palette.textSecondary,
+                    title = {
+                        Text(
+                            text = "DewLeaf v${update.versionName} Available",
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        Text(text = update.changelog)
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val opened = AppUpdateManager.openUpdateUrl(context, update.apkUrl)
+                                if (!opened) {
+                                    viewModel.showToast("Release download URL not set yet in update.json")
+                                }
+                                if (!update.forceUpdate) {
+                                    viewModel.dismissAvailableUpdate()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.emerald,
+                                contentColor = Color(0xFF050811)
+                            ),
+                            modifier = Modifier.testTag("confirm_app_update_button")
+                        ) {
+                            Text("Update Now", fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = if (!update.forceUpdate) {
+                        {
+                            TextButton(
+                                onClick = { viewModel.dismissAvailableUpdate() },
+                                modifier = Modifier.testTag("dismiss_app_update_button")
+                            ) {
+                                Text("Later", color = palette.textSecondary)
+                            }
+                        }
+                    } else null
+                )
+            }
+
+            // 6. Fullscreen HTML5 / YouTube Video Overlay
+            fullscreenVideoView?.let { customVideoView ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                ) {
+                    androidx.compose.runtime.key(customVideoView) {
+                        AndroidView(
+                            factory = {
+                                (customVideoView.parent as? ViewGroup)?.removeView(customVideoView)
+                                customVideoView.keepScreenOn = true
+                                customVideoView
+                            },
+                            update = { view ->
+                                view.keepScreenOn = true
+                                view.layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            },
+                            onRelease = { view ->
+                                view.keepScreenOn = false
+                                (view.parent as? ViewGroup)?.removeView(view)
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopBrowserHeader(
+    isIncognito: Boolean,
+    isNight: Boolean,
+    onHomeClick: () -> Unit,
+    onToggleDayNight: () -> Unit
+) {
+    val palette = LocalNoorGlassPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SpringGlassBox(
+            onClick = onHomeClick,
+            shape = RoundedCornerShape(50),
+            modifier = Modifier.testTag("top_home_pill")
+        ) {
+            LiquidGlassCard(shape = RoundedCornerShape(50)) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.dewleaf_flagship_icon_1796747216083),
+                        contentDescription = "DewLeaf Home",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                    )
+                    Text(
+                        text = if (isIncognito) "DewLeaf Private" else "DewLeaf",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isIncognito) palette.accent else palette.textPrimary,
+                        modifier = Modifier.padding(end = 6.dp)
+                    )
+                }
+            }
+        }
+
+        LiquidGlassCard(shape = CircleShape, strong = true) {
+            IconButton(
+                onClick = onToggleDayNight,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(40.dp)
+                    .testTag("toggle_day_night_button")
+            ) {
+                Icon(
+                    imageVector = if (isNight) Icons.Filled.WbSunny else Icons.Filled.NightsStay,
+                    contentDescription = if (isNight) "Switch to Golden Dawn" else "Switch to Starlit Night",
+                    tint = if (isNight) palette.amber else palette.accent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}

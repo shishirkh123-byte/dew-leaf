@@ -1,0 +1,1365 @@
+```html
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Liquid Glass Demo</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif']
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    /* =====================================================================
+       LIQUID GLASS DESIGN TOKENS (GOLDEN DAY & STARLIT NIGHT)
+    ====================================================================== */
+    :root {
+      --bg-base: #e7f0f8;
+      --text-primary: #0f172a;
+      --text-secondary: #334155;
+      --text-muted: #64748b;
+      --glass-card: rgba(255, 255, 255, 0.66);
+      --glass-card-strong: rgba(255, 255, 255, 0.86);
+      --glass-sheet: rgba(248, 250, 252, 0.94);
+      --glass-border: rgba(255, 255, 255, 0.78);
+      --glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+      --glass-shadow: 0 14px 32px -12px rgba(15, 23, 42, 0.16);
+      --accent-glow: rgba(14, 165, 233, 0.28);
+    }
+
+    html.dark {
+      --bg-base: #050811;
+      --text-primary: #f8fafc;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --glass-card: rgba(14, 20, 34, 0.60);
+      --glass-card-strong: rgba(16, 23, 40, 0.84);
+      --glass-sheet: rgba(10, 15, 28, 0.94);
+      --glass-border: rgba(255, 255, 255, 0.15);
+      --glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+      --glass-shadow: 0 18px 38px -12px rgba(0, 0, 0, 0.72);
+      --accent-glow: rgba(56, 189, 248, 0.36);
+    }
+
+    html.incognito {
+      --glass-card: rgba(28, 18, 44, 0.74);
+      --glass-card-strong: rgba(34, 21, 54, 0.88);
+      --glass-border: rgba(192, 132, 252, 0.28);
+      --accent-glow: rgba(168, 85, 247, 0.42);
+    }
+
+    * {
+      -webkit-tap-highlight-color: transparent;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+      background-color: var(--bg-base);
+      color: var(--text-primary);
+      min-height: 100dvh;
+      overflow-x: hidden;
+      margin: 0;
+    }
+
+    /* Frosted Liquid Glass Surfaces */
+    .liquid-glass {
+      background: var(--glass-card);
+      backdrop-filter: blur(22px) saturate(165%);
+      -webkit-backdrop-filter: blur(22px) saturate(165%);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--glass-shadow), var(--glass-specular);
+    }
+
+    .liquid-glass-strong {
+      background: var(--glass-card-strong);
+      backdrop-filter: blur(26px) saturate(175%);
+      -webkit-backdrop-filter: blur(26px) saturate(175%);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--glass-shadow), var(--glass-specular);
+    }
+
+    .liquid-sheet {
+      background: var(--glass-sheet);
+      backdrop-filter: blur(28px) saturate(180%);
+      -webkit-backdrop-filter: blur(28px) saturate(180%);
+      border-color: var(--glass-border);
+      box-shadow: 0 -16px 42px rgba(0, 0, 0, 0.45), var(--glass-specular);
+    }
+
+    /* Spring-Feeling Tactile Press */
+    .spring-tap {
+      transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s ease;
+      cursor: pointer;
+      will-change: transform;
+    }
+    .spring-tap:active {
+      transform: scale(0.95);
+    }
+
+    /* Glowing Address Bar Focus */
+    .url-pill-shell {
+      transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform;
+    }
+    .url-pill-shell:focus-within {
+      transform: translate3d(0, -1px, 0) scale(1.01);
+      box-shadow: 0 14px 32px -10px var(--accent-glow), var(--glass-specular);
+    }
+
+    /* GPU View & Drawer Animations */
+    @keyframes viewFadeLift {
+      from {
+        opacity: 0;
+        transform: translate3d(0, 12px, 0) scale(0.988);
+      }
+      to {
+        opacity: 1;
+        transform: translate3d(0, 0, 0) scale(1);
+      }
+    }
+    .anim-view {
+      animation: viewFadeLift 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      will-change: transform, opacity;
+    }
+
+    .sheet-panel {
+      transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform;
+    }
+    .sheet-backdrop {
+      transition: opacity 0.28s ease;
+      will-change: opacity;
+    }
+
+    ::-webkit-scrollbar {
+      width: 4px;
+      height: 4px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.3);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="flex justify-center selection:bg-sky-500/30">
+
+  <!-- =====================================================================
+       1. FULL-SCREEN ANIMATED NATURE WALLPAPER OVERLAY
+  ====================================================================== -->
+  <canvas id="natureCanvas" class="fixed inset-0 w-full h-full z-0 pointer-events-none"></canvas>
+
+  <!-- =====================================================================
+       2. NAMAZ WAQT NOTIFICATION BANNER
+  ====================================================================== -->
+  <div id="namazToastBanner" class="fixed top-4 inset-x-0 z-50 px-4 flex justify-center pointer-events-none opacity-0 -translate-y-8 transition-all duration-500 ease-out">
+    <div class="w-full max-w-md liquid-glass-strong rounded-3xl p-4 flex items-center justify-between gap-3 pointer-events-auto border-amber-400/40">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400 to-emerald-500 text-slate-950 flex items-center justify-center shrink-0 shadow-lg shadow-amber-500/25">
+          <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M12.3 3a9 9 0 108.7 11.4 7.5 7.5 0 01-8.7-11.4z"/>
+          </svg>
+        </div>
+        <div>
+          <span class="text-[11px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-300">Namaz Reminder • Dhaka</span>
+          <p id="namazBannerTitle" class="text-sm font-extrabold leading-tight">Asr Waqt — 3:42 PM</p>
+          <p id="namazBannerSub" class="text-xs text-[var(--text-secondary)]">Time to pause, breathe, and offer your prayer.</p>
+        </div>
+      </div>
+      <button type="button" onclick="dismissNamazBanner()" aria-label="Dismiss Namaz Alert" class="spring-tap w-8 h-8 rounded-full bg-slate-500/15 text-xs font-bold flex items-center justify-center shrink-0">
+        ✕
+      </button>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       3. MAIN APP SHELL
+  ====================================================================== -->
+  <div class="relative z-10 w-full max-w-lg min-h-dvh flex flex-col justify-between px-4 sm:px-5 pt-4 pb-28">
+    <!-- Top Header Bar (Clean Brandless + Day/Night Toggle Only) -->
+    <header class="flex items-center justify-between gap-2 mb-3">
+      <button type="button" onclick="goHome()" aria-label="Home" class="spring-tap liquid-glass rounded-full p-1.5 flex items-center gap-2">
+        <div class="w-7 h-7 rounded-full bg-gradient-to-tr from-sky-500 via-teal-400 to-amber-300 flex items-center justify-center text-slate-950 font-black text-xs shadow">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9"/>
+          </svg>
+        </div>
+        <span id="incognitoPill" class="hidden px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/25 text-purple-300">
+          Private
+        </span>
+      </button>
+
+      <button
+        type="button"
+        id="sceneThemeBtn"
+        onclick="toggleDayNight()"
+        aria-label="Toggle Golden Day / Starlit Night"
+        title="Switch Golden Day / Starlit Night"
+        class="spring-tap liquid-glass w-9 h-9 rounded-full flex items-center justify-center text-amber-500 dark:text-sky-300">
+        <svg id="sunIcon" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/>
+        </svg>
+        <svg id="moonIcon" class="w-4 h-4 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/>
+        </svg>
+      </button>
+    </header>
+
+    <!-- ===================================================================
+         VIEW A: ANIMATED NATURE HOME SCREEN
+    ==================================================================== -->
+    <main id="homeView" class="my-auto space-y-4 anim-view">
+
+      <!-- 1. Live Dhaka Namaz Waqt Countdown Card -->
+      <div class="liquid-glass rounded-3xl p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 flex items-center justify-center shrink-0">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+              </svg>
+            </div>
+            <div>
+              <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-300 block">Next Namaz • Dhaka</span>
+              <p class="text-sm font-extrabold">
+                <span id="nextPrayerName">Asr</span> at <span id="nextPrayerTime">3:42 PM</span>
+                <span id="nextPrayerCountdown" class="text-xs font-semibold text-amber-600 dark:text-amber-300 ml-1"></span>
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onclick="triggerNamazNotification()"
+            class="spring-tap px-3 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold shadow-md shadow-emerald-500/20 shrink-0">
+            Test Alert
+          </button>
+        </div>
+
+        <div id="waqtStrip" class="grid grid-cols-5 gap-1.5 pt-1 text-center"></div>
+      </div>
+
+      <!-- 2. Uplifting Daily Quote Card -->
+      <div class="liquid-glass rounded-3xl p-4 sm:p-5">
+        <div class="flex items-start justify-between gap-3">
+          <div class="space-y-1.5">
+            <span class="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-600 dark:text-sky-300">
+              ✦ Daily Peaceful Reflection
+            </span>
+            <p id="dailyQuoteText" class="text-sm sm:text-[15px] font-semibold leading-relaxed">
+              "Verily, with every hardship comes ease. Keep your heart calm and your steps purposeful."
+            </p>
+            <p id="dailyQuoteAuthor" class="text-xs font-medium text-[var(--text-muted)]">
+              — Peaceful Reminder
+            </p>
+          </div>
+          <button
+            type="button"
+            onclick="cycleQuote()"
+            aria-label="Refresh Quote"
+            title="New Peaceful Quote"
+            class="spring-tap w-9 h-9 rounded-2xl bg-white/20 dark:bg-white/10 flex items-center justify-center shrink-0 text-[var(--text-secondary)]">
+            <svg id="quoteRefreshIcon" class="w-4 h-4 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 3. Clean Quick Access Shortcuts (No Extra Banner Below) -->
+      <div class="liquid-glass rounded-3xl p-4 space-y-3">
+        <div class="flex items-center justify-between px-1">
+          <span class="text-xs font-bold text-[var(--text-secondary)]">Quick Access</span>
+          <span class="text-[11px] font-medium text-[var(--text-muted)]">Zero-Lag Engine</span>
+        </div>
+
+        <div class="grid grid-cols-5 gap-2 text-center">
+          <button type="button" onclick="focusUrlBar()" class="spring-tap flex flex-col items-center gap-1.5 p-1.5 rounded-2xl">
+            <div class="w-12 h-12 rounded-2xl bg-sky-500/20 text-sky-600 dark:text-sky-300 flex items-center justify-center border border-sky-400/25">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+              </svg>
+            </div>
+            <span class="text-[11px] font-semibold leading-tight">Search</span>
+          </button>
+
+          <button type="button" onclick="navigateTo('https://github.com/trending')" class="spring-tap flex flex-col items-center gap-1.5 p-1.5 rounded-2xl">
+            <div class="w-12 h-12 rounded-2xl bg-slate-500/20 text-slate-800 dark:text-slate-200 flex items-center justify-center border border-slate-400/25">
+              <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+                <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
+              </svg>
+            </div>
+            <span class="text-[11px] font-semibold leading-tight">GitHub</span>
+          </button>
+
+          <button type="button" onclick="navigateTo('https://files.noorhub.io/apps')" class="spring-tap flex flex-col items-center gap-1.5 p-1.5 rounded-2xl">
+            <div class="w-12 h-12 rounded-2xl bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 flex items-center justify-center border border-indigo-400/25">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.1" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+              </svg>
+            </div>
+            <span class="text-[11px] font-semibold leading-tight">File Hub</span>
+          </button>
+
+          <button type="button" onclick="navigateTo('https://notes.noorstudy.org/physics')" class="spring-tap flex flex-col items-center gap-1.5 p-1.5 rounded-2xl">
+            <div class="w-12 h-12 rounded-2xl bg-amber-500/20 text-amber-600 dark:text-amber-300 flex items-center justify-center border border-amber-400/25">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.1" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/>
+              </svg>
+            </div>
+            <span class="text-[11px] font-semibold leading-tight">Study</span>
+          </button>
+
+          <button type="button" onclick="navigateTo('https://downloads.local.app')" class="spring-tap flex flex-col items-center gap-1.5 p-1.5 rounded-2xl">
+            <div class="w-12 h-12 rounded-2xl bg-emerald-500/20 text-emerald-600 dark:text-emerald-300 flex items-center justify-center border border-emerald-400/30">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.1" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
+              </svg>
+            </div>
+            <span class="text-[11px] font-bold leading-tight text-emerald-600 dark:text-emerald-300">Downloads</span>
+          </button>
+        </div>
+      </div>
+    </main>
+
+    <!-- ===================================================================
+         VIEW B: WEBPAGE & FAST DOWNLOAD VIEW
+    ==================================================================== -->
+    <section id="webViewContainer" class="hidden flex-1 flex flex-col space-y-3 anim-view">
+      <div class="liquid-glass-strong rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+          <span id="pageTitleBar" class="text-xs font-bold truncate">Fast Download Hub</span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <span id="desktopBadge" class="hidden px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-500/20 text-sky-400">Desktop</span>
+          <button type="button" onclick="bookmarkCurrentPage()" aria-label="Bookmark Page" class="spring-tap p-1.5 rounded-lg hover:bg-white/10 text-amber-400">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="simulatedPageBody" class="liquid-glass-strong rounded-3xl p-4 sm:p-5 space-y-4 overflow-y-auto flex-1"></div>
+    </section>
+
+  </div>
+
+  <!-- =====================================================================
+       4. BOTTOM FLOATING LIQUID-GLASS BROWSER DOCK
+  ====================================================================== -->
+  <nav aria-label="Browser Navigation Dock" class="fixed bottom-4 inset-x-0 z-30 px-3 sm:px-4 flex justify-center pointer-events-none">
+    <div class="w-full max-w-lg liquid-glass-strong rounded-[28px] p-2 space-y-2 pointer-events-auto">
+      <form onsubmit="handleUrlSubmit(event)" class="url-pill-shell flex items-center gap-2 rounded-full bg-slate-900/10 dark:bg-white/10 px-3.5 py-2 border border-white/20">
+        <svg class="w-4 h-4 text-sky-500 dark:text-sky-300 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+        </svg>
+        <input
+          id="urlInput"
+          type="text"
+          placeholder="Search or enter website URL..."
+          class="w-full bg-transparent text-xs sm:text-sm font-semibold placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none"
+        />
+        <button type="button" onclick="reloadCurrentView()" aria-label="Reload" class="spring-tap p-1 rounded-full text-[var(--text-secondary)]">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+          </svg>
+        </button>
+      </form>
+
+      <div class="flex items-center justify-between px-1">
+        <button type="button" id="btnBack" onclick="navBack()" aria-label="Back" class="spring-tap w-10 h-9 rounded-2xl flex items-center justify-center text-[var(--text-secondary)] disabled:opacity-35">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M15 19l-7-7 7-7"/>
+          </svg>
+        </button>
+
+        <button type="button" id="btnForward" onclick="navForward()" aria-label="Forward" class="spring-tap w-10 h-9 rounded-2xl flex items-center justify-center text-[var(--text-secondary)] disabled:opacity-35">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M9 5l7 7-7 7"/>
+          </svg>
+        </button>
+
+        <button type="button" onclick="goHome()" aria-label="Home" class="spring-tap w-10 h-9 rounded-2xl flex items-center justify-center text-sky-600 dark:text-sky-300">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1v-9.5z"/>
+          </svg>
+        </button>
+
+        <button type="button" onclick="openDownloadDrawer()" aria-label="Downloads" class="spring-tap relative w-10 h-9 rounded-2xl flex items-center justify-center text-[var(--text-secondary)]">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+          </svg>
+          <span id="dlActiveDot" class="hidden absolute top-1.5 right-2 w-2 h-2 rounded-full bg-sky-400 animate-ping"></span>
+        </button>
+
+        <button type="button" onclick="openTabsDrawer()" aria-label="Tabs" class="spring-tap w-10 h-9 rounded-2xl flex items-center justify-center">
+          <span id="tabCountBadge" class="w-6 h-6 rounded-lg border-2 border-current text-[11px] font-extrabold flex items-center justify-center">
+            1
+          </span>
+        </button>
+
+        <button type="button" onclick="openMenuDrawer()" aria-label="Menu" class="spring-tap w-10 h-9 rounded-2xl flex items-center justify-center text-[var(--text-secondary)]">
+          <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+            <circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- =====================================================================
+       5. 8-CHUNK MULTI-THREADED DOWNLOAD ACCELERATOR DRAWER
+  ====================================================================== -->
+  <div id="downloadBackdrop" class="fixed inset-0 z-40 pointer-events-none opacity-0 sheet-backdrop bg-black/55" onclick="closeDownloadDrawer()"></div>
+  <aside id="downloadDrawer" class="fixed inset-x-0 bottom-0 z-50 mx-auto w-full max-w-lg translate-y-full sheet-panel liquid-sheet rounded-t-[32px] border-t p-5 sm:p-6 max-h-[82dvh] overflow-y-auto">
+    <div class="w-10 h-1 rounded-full bg-slate-400/40 mx-auto mb-4"></div>
+    <div class="flex items-center justify-between mb-4">
+      <div>
+        <h3 class="text-base font-extrabold tracking-tight">8-Chunk Parallel Downloader</h3>
+        <p class="text-xs text-[var(--text-secondary)]">Multi-stream HTTP Range acceleration engine</p>
+      </div>
+      <button type="button" onclick="closeDownloadDrawer()" aria-label="Close Downloads" class="spring-tap w-8 h-8 rounded-full bg-slate-500/15 text-xs font-bold flex items-center justify-center">✕</button>
+    </div>
+    <div id="downloadsListContainer" class="space-y-3"></div>
+  </aside>
+
+  <!-- =====================================================================
+       6. MULTI-TAB SWITCHER DRAWER
+  ====================================================================== -->
+  <div id="tabsBackdrop" class="fixed inset-0 z-40 pointer-events-none opacity-0 sheet-backdrop bg-black/55" onclick="closeTabsDrawer()"></div>
+  <aside id="tabsDrawer" class="fixed inset-x-0 bottom-0 z-50 mx-auto w-full max-w-lg translate-y-full sheet-panel liquid-sheet rounded-t-[32px] border-t p-5 sm:p-6 max-h-[80dvh] overflow-y-auto">
+    <div class="w-10 h-1 rounded-full bg-slate-400/40 mx-auto mb-4"></div>
+    <div class="flex items-center justify-between mb-4">
+      <h3 class="text-base font-extrabold">Open Tabs (<span id="drawerTabCount">1</span>)</h3>
+      <div class="flex items-center gap-2">
+        <button type="button" onclick="createNewTab()" class="spring-tap px-3.5 py-1.5 rounded-full bg-sky-500 text-slate-950 text-xs font-extrabold shadow">
+          + New Tab
+        </button>
+        <button type="button" onclick="closeTabsDrawer()" aria-label="Close Tabs" class="spring-tap w-8 h-8 rounded-full bg-slate-500/15 text-xs font-bold flex items-center justify-center">✕</button>
+      </div>
+    </div>
+    <div id="tabsGrid" class="grid grid-cols-2 gap-3"></div>
+  </aside>
+
+  <!-- =====================================================================
+       7. CHROME-STYLE 3-DOT MENU DRAWER (NO VISIBLE 18+ SHIELD MENU ITEM)
+  ====================================================================== -->
+  <div id="menuBackdrop" class="fixed inset-0 z-40 pointer-events-none opacity-0 sheet-backdrop bg-black/55" onclick="closeMenuDrawer()"></div>
+  <aside id="menuDrawer" class="fixed inset-x-0 bottom-0 z-50 mx-auto w-full max-w-lg translate-y-full sheet-panel liquid-sheet rounded-t-[32px] border-t p-5 sm:p-6 max-h-[85dvh] overflow-y-auto">
+    <div class="w-10 h-1 rounded-full bg-slate-400/40 mx-auto mb-4"></div>
+    <div class="flex items-center justify-between mb-4">
+      <h3 class="text-base font-extrabold">Browser Controls</h3>
+      <button type="button" onclick="closeMenuDrawer()" aria-label="Close Menu" class="spring-tap w-8 h-8 rounded-full bg-slate-500/15 text-xs font-bold flex items-center justify-center">✕</button>
+    </div>
+
+    <div class="grid grid-cols-3 gap-2.5 mb-4">
+      <button type="button" onclick="toggleIncognito()" class="spring-tap liquid-glass rounded-2xl p-3 flex flex-col items-start justify-between gap-2 text-left">
+        <span class="text-lg">🕵️</span>
+        <div>
+          <span class="text-xs font-extrabold block">Private Tab</span>
+          <span id="incognitoStatusText" class="text-[11px] text-[var(--text-muted)]">Off</span>
+        </div>
+      </button>
+
+      <button type="button" onclick="toggleDesktopSite()" class="spring-tap liquid-glass rounded-2xl p-3 flex flex-col items-start justify-between gap-2 text-left">
+        <span class="text-lg">🖥️</span>
+        <div>
+          <span class="text-xs font-extrabold block">Desktop Site</span>
+          <span id="desktopStatusText" class="text-[11px] text-[var(--text-muted)]">Off</span>
+        </div>
+      </button>
+
+      <button type="button" onclick="toggleDayNight()" class="spring-tap liquid-glass rounded-2xl p-3 flex flex-col items-start justify-between gap-2 text-left">
+        <span class="text-lg">🌅</span>
+        <div>
+          <span class="text-xs font-extrabold block">Nature Scene</span>
+          <span id="menuSceneStatusText" class="text-[11px] text-[var(--text-muted)]">Starlit Night</span>
+        </div>
+      </button>
+    </div>
+
+    <div class="space-y-3">
+      <div class="liquid-glass rounded-2xl p-3.5 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-extrabold">Bookmarks</span>
+          <span id="bookmarkCount" class="text-[11px] text-[var(--text-muted)]">3 saved</span>
+        </div>
+        <div id="bookmarksList" class="space-y-1.5"></div>
+      </div>
+
+      <div class="liquid-glass rounded-2xl p-3.5 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-extrabold">Recent History</span>
+          <button type="button" onclick="clearHistory()" class="text-[11px] font-bold text-rose-400">Clear</button>
+        </div>
+        <div id="historyList" class="space-y-1.5"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Floating Status Toast -->
+  <div id="miniToast" class="fixed bottom-28 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full liquid-glass-strong text-xs font-bold opacity-0 translate-y-4 pointer-events-none transition-all duration-300">
+    Saved
+  </div>
+
+  <script>
+    // =====================================================================
+    // 1. ANIMATED NATURE WALLPAPER (SUNBEAMS, LEAVES & FLOWING RIVER)
+    // =====================================================================
+    const natureEngine = {
+      canvas: null,
+      ctx: null,
+      width: 0,
+      height: 0,
+      isNight: true,
+      leaves: [],
+      ripples: [],
+      time: 0,
+
+      init() {
+        this.canvas = document.getElementById('natureCanvas');
+        this.ctx = this.canvas.getContext('2d');
+        this.resize();
+        window.addEventListener('resize', () => this.resize());
+
+        this.leaves = Array.from({ length: 18 }, (_, i) => this.createLeaf(i));
+        this.ripples = Array.from({ length: 14 }, (_, i) => this.createRipple(i));
+
+        requestAnimationFrame((t) => this.loop(t));
+      },
+
+      resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        this.width = window.innerWidth;
+        this.height = window.innerHeight;
+        this.canvas.width = this.width * dpr;
+        this.canvas.height = this.height * dpr;
+        this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      },
+
+      createLeaf(seed = 0) {
+        return {
+          x: Math.random() * (this.width || 400),
+          y: seed < 18 ? Math.random() * (this.height || 800) : -20,
+          size: 6 + Math.random() * 6,
+          speedY: 0.45 + Math.random() * 0.65,
+          swayAmp: 14 + Math.random() * 20,
+          swayFreq: 0.0014 + Math.random() * 0.0014,
+          phase: Math.random() * Math.PI * 2,
+          rot: Math.random() * Math.PI * 2,
+          rotSpeed: (Math.random() - 0.5) * 0.025,
+          hueShift: Math.random()
+        };
+      },
+
+      createRipple(seed = 0) {
+        const riverTop = (this.height || 800) * 0.66;
+        return {
+          x: Math.random() * (this.width || 400),
+          y: riverTop + Math.random() * ((this.height || 800) * 0.30),
+          len: 28 + Math.random() * 52,
+          speedX: 0.7 + Math.random() * 1.1,
+          alpha: 0.14 + Math.random() * 0.22
+        };
+      },
+
+      drawSkyAndSunbeams() {
+        const { ctx, width, height, isNight, time } = this;
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, height * 0.72);
+        if (isNight) {
+          skyGrad.addColorStop(0, '#040711');
+          skyGrad.addColorStop(0.55, '#0b162a');
+          skyGrad.addColorStop(1, '#102636');
+        } else {
+          skyGrad.addColorStop(0, '#bfe3f7');
+          skyGrad.addColorStop(0.55, '#e8f4fa');
+          skyGrad.addColorStop(1, '#cde7d6');
+        }
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, width, height);
+
+        const sunX = width * 0.76;
+        const sunY = height * 0.18;
+        const glowRadius = Math.min(width, height) * 0.46;
+
+        const sunGlow = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, glowRadius);
+        if (isNight) {
+          sunGlow.addColorStop(0, 'rgba(186, 230, 253, 0.32)');
+          sunGlow.addColorStop(0.4, 'rgba(56, 189, 248, 0.09)');
+          sunGlow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        } else {
+          sunGlow.addColorStop(0, 'rgba(253, 224, 71, 0.72)');
+          sunGlow.addColorStop(0.35, 'rgba(251, 191, 36, 0.26)');
+          sunGlow.addColorStop(1, 'rgba(251, 191, 36, 0)');
+        }
+        ctx.fillStyle = sunGlow;
+        ctx.fillRect(0, 0, width, height);
+
+        ctx.save();
+        for (let i = 0; i < 4; i++) {
+          const angle = 0.42 + i * 0.14 + Math.sin(time * 0.0005 + i) * 0.03;
+          const rayGrad = ctx.createLinearGradient(sunX, sunY, sunX - Math.cos(angle) * height * 0.8, sunY + Math.sin(angle) * height * 0.8);
+          if (isNight) {
+            rayGrad.addColorStop(0, 'rgba(125, 211, 252, 0.07)');
+            rayGrad.addColorStop(1, 'rgba(125, 211, 252, 0)');
+          } else {
+            rayGrad.addColorStop(0, 'rgba(254, 240, 138, 0.22)');
+            rayGrad.addColorStop(1, 'rgba(254, 240, 138, 0)');
+          }
+          ctx.fillStyle = rayGrad;
+          ctx.beginPath();
+          ctx.moveTo(sunX, sunY);
+          ctx.lineTo(sunX - height * 0.45 - i * 55, height * 0.72);
+          ctx.lineTo(sunX - height * 0.28 - i * 55, height * 0.72);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      },
+
+      drawCanopyAndRiver() {
+        const { ctx, width, height, isNight, time } = this;
+        const riverTop = height * 0.66;
+
+        ctx.fillStyle = isNight ? '#07141d' : '#589972';
+        ctx.beginPath();
+        ctx.moveTo(0, riverTop);
+        ctx.quadraticCurveTo(width * 0.3, riverTop - 22, width * 0.65, riverTop - 6);
+        ctx.quadraticCurveTo(width * 0.85, riverTop + 6, width, riverTop - 14);
+        ctx.lineTo(width, riverTop + 14);
+        ctx.lineTo(0, riverTop + 14);
+        ctx.closePath();
+        ctx.fill();
+
+        const riverGrad = ctx.createLinearGradient(0, riverTop, 0, height);
+        if (isNight) {
+          riverGrad.addColorStop(0, '#0b2538');
+          riverGrad.addColorStop(1, '#040e17');
+        } else {
+          riverGrad.addColorStop(0, '#4ea8de');
+          riverGrad.addColorStop(1, '#277da1');
+        }
+        ctx.fillStyle = riverGrad;
+        ctx.fillRect(0, riverTop, width, height - riverTop);
+
+        this.ripples.forEach(r => {
+          r.x += r.speedX;
+          if (r.x - r.len > width) {
+            r.x = -r.len;
+          }
+          const shimmer = 0.75 + 0.25 * Math.sin(time * 0.003 + r.x * 0.02);
+          ctx.strokeStyle = isNight
+            ? `rgba(125, 211, 252, ${r.alpha * shimmer})`
+            : `rgba(255, 255, 255, ${r.alpha * 1.35 * shimmer})`;
+          ctx.lineWidth = 1.6;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(r.x, r.y);
+          ctx.quadraticCurveTo(r.x + r.len * 0.5, r.y - 2.2, r.x + r.len, r.y);
+          ctx.stroke();
+        });
+
+        ctx.fillStyle = isNight ? '#061210' : '#2d6a4f';
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(width * 0.44, 0);
+        for (let x = width * 0.44; x >= 0; x -= 24) {
+          const sway = Math.sin(time * 0.0015 + x * 0.02) * 5;
+          const curveY = height * 0.14 * (1 - x / (width * 0.44)) + sway;
+          ctx.lineTo(x, Math.max(12, curveY));
+        }
+        ctx.closePath();
+        ctx.fill();
+      },
+
+      drawFallingLeaves() {
+        const { ctx, width, height, isNight, time } = this;
+        this.leaves.forEach(leaf => {
+          leaf.y += leaf.speedY;
+          leaf.rot += leaf.rotSpeed;
+          if (leaf.y > height * 0.92) {
+            Object.assign(leaf, this.createLeaf(99));
+          }
+          const swayX = Math.sin(time * leaf.swayFreq + leaf.phase) * leaf.swayAmp;
+          const x = leaf.x + swayX;
+          const y = leaf.y;
+
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(leaf.rot);
+
+          ctx.fillStyle = isNight
+            ? (leaf.hueShift > 0.5 ? 'rgba(74, 222, 128, 0.55)' : 'rgba(250, 204, 21, 0.45)')
+            : (leaf.hueShift > 0.5 ? 'rgba(217, 119, 6, 0.72)' : 'rgba(64, 145, 108, 0.72)');
+
+          ctx.beginPath();
+          ctx.ellipse(0, 0, leaf.size, leaf.size * 0.48, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        });
+      },
+
+      loop(now) {
+        this.time = now;
+        this.drawSkyAndSunbeams();
+        this.drawCanopyAndRiver();
+        this.drawFallingLeaves();
+        requestAnimationFrame((t) => this.loop(t));
+      }
+    };
+
+    // =====================================================================
+    // 2. LIVE DHAKA NAMAZ WAQT COUNTDOWN & NOTIFICATION BANNER
+    // =====================================================================
+    const dhakaWaqtSchedule = [
+      { name: 'Fajr', time24: '05:12', display: '5:12 AM' },
+      { name: 'Dhuhr', time24: '11:52', display: '11:52 AM' },
+      { name: 'Asr', time24: '15:42', display: '3:42 PM' },
+      { name: 'Maghrib', time24: '17:12', display: '5:12 PM' },
+      { name: 'Isha', time24: '18:32', display: '6:32 PM' }
+    ];
+
+    let currentNextPrayer = dhakaWaqtSchedule[2];
+
+    function updateNamazWidget() {
+      const now = new Date();
+      const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+      let nextPrayer = null;
+      let diffMins = 0;
+
+      for (const w of dhakaWaqtSchedule) {
+        const [h, m] = w.time24.split(':').map(Number);
+        const wMins = h * 60 + m;
+        if (wMins > nowMinutes) {
+          nextPrayer = w;
+          diffMins = wMins - nowMinutes;
+          break;
+        }
+      }
+
+      if (!nextPrayer) {
+        nextPrayer = dhakaWaqtSchedule[0];
+        const [fh, fm] = nextPrayer.time24.split(':').map(Number);
+        diffMins = (24 * 60 - nowMinutes) + (fh * 60 + fm);
+      }
+
+      currentNextPrayer = nextPrayer;
+      const hrs = Math.floor(diffMins / 60);
+      const mins = diffMins % 60;
+      const countdownText = hrs > 0 ? `(in ${hrs}h ${mins}m)` : `(in ${mins}m)`;
+
+      document.getElementById('nextPrayerName').textContent = nextPrayer.name;
+      document.getElementById('nextPrayerTime').textContent = nextPrayer.display;
+      document.getElementById('nextPrayerCountdown').textContent = countdownText;
+
+      document.getElementById('waqtStrip').innerHTML = dhakaWaqtSchedule.map(w => {
+        const isNext = w.name === nextPrayer.name;
+        return `
+          <div class="rounded-2xl py-1.5 px-1 ${
+            isNext
+              ? 'bg-emerald-500/25 border border-emerald-400/40 text-emerald-700 dark:text-emerald-200'
+              : 'bg-white/10 dark:bg-white/5 text-[var(--text-secondary)]'
+          }">
+            <span class="text-[10px] font-bold block leading-tight">${w.name}</span>
+            <span class="text-[10px] font-semibold opacity-85">${w.display.replace(' AM', '').replace(' PM', '')}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    let namazBannerTimeout;
+    function triggerNamazNotification() {
+      const banner = document.getElementById('namazToastBanner');
+      document.getElementById('namazBannerTitle').textContent = `${currentNextPrayer.name} Waqt — ${currentNextPrayer.display}`;
+      document.getElementById('namazBannerSub').textContent = `Peaceful reminder for ${currentNextPrayer.name} prayer in Dhaka.`;
+
+      banner.classList.remove('opacity-0', '-translate-y-8', 'pointer-events-none');
+      playGentleChime();
+
+      clearTimeout(namazBannerTimeout);
+      namazBannerTimeout = setTimeout(() => {
+        dismissNamazBanner();
+      }, 4500);
+    }
+
+    function dismissNamazBanner() {
+      document.getElementById('namazToastBanner').classList.add('opacity-0', '-translate-y-8', 'pointer-events-none');
+    }
+
+    function playGentleChime() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(528, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(792, ctx.currentTime + 0.35);
+        gain.gain.setValueAtTime(0.06, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.46);
+      } catch (e) {
+        // Ignore audio errors on restricted devices
+      }
+    }
+
+    // =====================================================================
+    // 3. UPLIFTING DAILY QUOTES
+    // =====================================================================
+    const upliftingQuotes = [
+      {
+        text: '"Verily, with every hardship comes ease. Keep your heart calm and your steps purposeful."',
+        author: '— Peaceful Reminder'
+      },
+      {
+        text: '"A quiet mind sees clearly. Take one honest step today and trust the unfolding."',
+        author: '— Daily Reflection'
+      },
+      {
+        text: '"Gratitude turns what we have into enough, and turns ordinary moments into peace."',
+        author: '— Daily Serenity'
+      },
+      {
+        text: '"Gentle consistency beats rushed worry. Stay patient, stay kind, and keep moving forward."',
+        author: '— Morning Light'
+      }
+    ];
+    let quoteIndex = 0;
+
+    function cycleQuote() {
+      quoteIndex = (quoteIndex + 1) % upliftingQuotes.length;
+      const q = upliftingQuotes[quoteIndex];
+      const icon = document.getElementById('quoteRefreshIcon');
+      icon.style.transform = `rotate(${quoteIndex * 180}deg)`;
+      document.getElementById('dailyQuoteText').textContent = q.text;
+      document.getElementById('dailyQuoteAuthor').textContent = q.author;
+    }
+
+    // =====================================================================
+    // 4. BROWSER NAVIGATION, TABS, BOOKMARKS, HISTORY & CLEAN FILTER
+    // =====================================================================
+    let isIncognito = false;
+    let isDesktopSite = false;
+
+    let tabs = [
+      { id: 1, title: 'Home', url: '', history: [''], historyIdx: 0 }
+    ];
+    let activeTabId = 1;
+
+    const bookmarks = [
+      { title: 'Fast Download Hub', url: 'https://downloads.local.app' },
+      { title: 'GitHub Trending Repositories', url: 'https://github.com/trending' },
+      { title: 'File & APK Hub', url: 'https://files.noorhub.io/apps' }
+    ];
+
+    const browsingHistory = [
+      { title: 'Fast Download Hub', url: 'https://downloads.local.app', time: 'Just now' }
+    ];
+
+    function getActiveTab() {
+      return tabs.find(t => t.id === activeTabId) || tabs[0];
+    }
+
+    function focusUrlBar() {
+      const input = document.getElementById('urlInput');
+      input.focus();
+      input.select();
+    }
+
+    function handleUrlSubmit(e) {
+      e.preventDefault();
+      const raw = document.getElementById('urlInput').value.trim();
+      if (!raw) return;
+      const targetUrl = raw.includes('.') && !raw.includes(' ')
+        ? (raw.startsWith('http') ? raw : `https://${raw}`)
+        : `https://search.local.app/?q=${encodeURIComponent(raw)}`;
+      navigateTo(targetUrl);
+    }
+
+    function navigateTo(url) {
+      const tab = getActiveTab();
+      tab.url = url;
+      tab.history = tab.history.slice(0, tab.historyIdx + 1);
+      tab.history.push(url);
+      tab.historyIdx = tab.history.length - 1;
+
+      if (!isIncognito && url) {
+        browsingHistory.unshift({
+          title: deriveTitleFromUrl(url),
+          url,
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        });
+      }
+      renderBrowserState();
+    }
+
+    function goHome() {
+      const tab = getActiveTab();
+      tab.url = '';
+      tab.title = 'Home';
+      tab.history.push('');
+      tab.historyIdx = tab.history.length - 1;
+      renderBrowserState();
+    }
+
+    function navBack() {
+      const tab = getActiveTab();
+      if (tab.historyIdx > 0) {
+        tab.historyIdx--;
+        tab.url = tab.history[tab.historyIdx];
+        renderBrowserState();
+      }
+    }
+
+    function navForward() {
+      const tab = getActiveTab();
+      if (tab.historyIdx < tab.history.length - 1) {
+        tab.historyIdx++;
+        tab.url = tab.history[tab.historyIdx];
+        renderBrowserState();
+      }
+    }
+
+    function reloadCurrentView() {
+      const tab = getActiveTab();
+      if (!tab.url) {
+        cycleQuote();
+        showToast('Refreshed');
+      } else {
+        renderBrowserState();
+        showToast('Page reloaded');
+      }
+    }
+
+    function deriveTitleFromUrl(url) {
+      if (!url) return 'Home';
+      if (url.includes('downloads.local.app')) return 'Fast Download Hub';
+      if (url.includes('github.com')) return 'GitHub — Trending Open Source';
+      if (url.includes('noorhub.io')) return 'File & APK Hub';
+      if (url.includes('noorstudy.org')) return 'Physics & Algorithm Notes';
+      if (url.includes('search.local.app')) {
+        const q = decodeURIComponent(url.split('?q=')[1] || '');
+        return `Search: ${q}`;
+      }
+      return url.replace(/^https?:\/\//, '');
+    }
+
+    function renderBrowserState() {
+      const tab = getActiveTab();
+      tab.title = deriveTitleFromUrl(tab.url);
+
+      document.getElementById('urlInput').value = tab.url;
+      document.getElementById('btnBack').disabled = tab.historyIdx <= 0;
+      document.getElementById('btnForward').disabled = tab.historyIdx >= tab.history.length - 1;
+      document.getElementById('tabCountBadge').textContent = tabs.length;
+      document.getElementById('drawerTabCount').textContent = tabs.length;
+      document.getElementById('desktopBadge').classList.toggle('hidden', !isDesktopSite);
+
+      const homeView = document.getElementById('homeView');
+      const webView = document.getElementById('webViewContainer');
+
+      if (!tab.url) {
+        homeView.classList.remove('hidden');
+        webView.classList.add('hidden');
+      } else {
+        homeView.classList.add('hidden');
+        webView.classList.remove('hidden');
+        document.getElementById('pageTitleBar').textContent = tab.title;
+        renderSimulatedPageContent(tab.url);
+      }
+    }
+
+    // Quietly removes flagged ad/inappropriate blocks while leaving download actions untouched
+    function applySilentContentFilter(container) {
+      container.querySelectorAll('[data-filtered="true"]').forEach(el => el.remove());
+    }
+
+    function renderSimulatedPageContent(url) {
+      const body = document.getElementById('simulatedPageBody');
+
+      body.innerHTML = `
+        <div class="space-y-4 ${isDesktopSite ? 'text-xs' : ''}">
+          <div data-filtered="true" class="hidden">Filtered Block</div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-500/20">
+            <div>
+              <span class="text-[11px] font-bold uppercase tracking-wider text-sky-500">Clean Verified Portal</span>
+              <h2 class="text-base sm:text-lg font-extrabold">${escapeHtml(deriveTitleFromUrl(url))}</h2>
+            </div>
+          </div>
+
+          <div class="space-y-2.5">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-extrabold uppercase tracking-wider text-[var(--text-secondary)]">Direct File &amp; APK Downloads</h3>
+              <span class="text-[11px] font-bold text-sky-500">8-Chunk Ready</span>
+            </div>
+
+            <div class="rounded-2xl p-3.5 bg-slate-500/10 border border-white/15 flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <p class="text-xs sm:text-sm font-extrabold truncate">Browser_Build_v1.0_arm64.apk</p>
+                <p class="text-[11px] text-[var(--text-secondary)]">28.4 MB • Verified Signed Package</p>
+              </div>
+              <button
+                type="button"
+                onclick="startMultiChunkDownload('Browser_Build_v1.0_arm64.apk', 28.4)"
+                class="spring-tap px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-extrabold shadow-md shadow-sky-500/25 shrink-0">
+                Download
+              </button>
+            </div>
+
+            <div class="rounded-2xl p-3.5 bg-slate-500/10 border border-white/15 flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <p class="text-xs sm:text-sm font-extrabold truncate">HSC_Physics_Complete_Notes.pdf</p>
+                <p class="text-[11px] text-[var(--text-secondary)]">14.2 MB • Study Document</p>
+              </div>
+              <button
+                type="button"
+                onclick="startMultiChunkDownload('HSC_Physics_Complete_Notes.pdf', 14.2)"
+                class="spring-tap px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold shadow-md shadow-emerald-500/25 shrink-0">
+                Download
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      applySilentContentFilter(body);
+    }
+
+    // =====================================================================
+    // 5. 8-CHUNK MULTI-THREADED DOWNLOAD ACCELERATOR
+    // =====================================================================
+    const activeDownloads = [];
+    let dlInterval = null;
+
+    function startMultiChunkDownload(filename, sizeMB) {
+      const existing = activeDownloads.find(d => d.filename === filename && d.status !== 'completed');
+      if (existing) {
+        openDownloadDrawer();
+        return;
+      }
+
+      const dlItem = {
+        id: Date.now(),
+        filename,
+        sizeMB,
+        chunks: Array.from({ length: 8 }, (_, idx) => ({
+          id: idx + 1,
+          progress: 0,
+          speedFactor: 0.85 + Math.random() * 0.45
+        })),
+        speedMBs: 18.4,
+        paused: false,
+        status: 'downloading'
+      };
+
+      activeDownloads.unshift(dlItem);
+      document.getElementById('dlActiveDot').classList.remove('hidden');
+      openDownloadDrawer();
+      renderDownloadsList();
+
+      if (!dlInterval) {
+        dlInterval = setInterval(tickDownloads, 120);
+      }
+    }
+
+    function tickDownloads() {
+      let anyRunning = false;
+
+      activeDownloads.forEach(dl => {
+        if (dl.status === 'completed' || dl.paused) return;
+        anyRunning = true;
+
+        let allDone = true;
+        dl.chunks.forEach(chunk => {
+          if (chunk.progress < 100) {
+            chunk.progress = Math.min(100, chunk.progress + (3.2 * chunk.speedFactor));
+            if (chunk.progress < 100) allDone = false;
+          }
+        });
+
+        dl.speedMBs = (16.5 + Math.random() * 7.8).toFixed(1);
+
+        if (allDone) {
+          dl.status = 'completed';
+          dl.speedMBs = '0.0';
+          showToast(`Downloaded: ${dl.filename}`);
+        }
+      });
+
+      renderDownloadsList();
+
+      if (!anyRunning) {
+        document.getElementById('dlActiveDot').classList.add('hidden');
+        clearInterval(dlInterval);
+        dlInterval = null;
+      }
+    }
+
+    function togglePauseDownload(id) {
+      const dl = activeDownloads.find(d => d.id === id);
+      if (!dl || dl.status === 'completed') return;
+      dl.paused = !dl.paused;
+      if (!dl.paused && !dlInterval) {
+        dlInterval = setInterval(tickDownloads, 120);
+      }
+      renderDownloadsList();
+    }
+
+    function renderDownloadsList() {
+      const container = document.getElementById('downloadsListContainer');
+      if (activeDownloads.length === 0) {
+        container.innerHTML = `
+          <div class="liquid-glass rounded-2xl p-6 text-center text-xs text-[var(--text-secondary)]">
+            No active downloads yet. Tap any Download button on a webpage to test the 8-chunk accelerator.
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = activeDownloads.map(dl => {
+        const totalPct = Math.round(dl.chunks.reduce((acc, c) => acc + c.progress, 0) / 8);
+        const downloadedMB = ((totalPct / 100) * dl.sizeMB).toFixed(1);
+
+        return `
+          <div class="liquid-glass rounded-2xl p-4 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <p class="text-xs sm:text-sm font-extrabold truncate">${escapeHtml(dl.filename)}</p>
+                <p class="text-[11px] font-semibold ${
+                  dl.status === 'completed' ? 'text-emerald-500' : 'text-sky-500 dark:text-sky-300'
+                }">
+                  ${
+                    dl.status === 'completed'
+                      ? `Completed • ${dl.sizeMB} MB (8 Chunks Merged)`
+                      : dl.paused
+                        ? `Paused • ${downloadedMB} / ${dl.sizeMB} MB (${totalPct}%)`
+                        : `⚡ ${dl.speedMBs} MB/s • ${downloadedMB} / ${dl.sizeMB} MB (${totalPct}%)`
+                  }
+                </p>
+              </div>
+
+              ${
+                dl.status !== 'completed'
+                  ? `<button type="button" onclick="togglePauseDownload(${dl.id})" class="spring-tap px-3 py-1.5 rounded-xl bg-slate-500/15 text-xs font-bold shrink-0">
+                      ${dl.paused ? 'Resume' : 'Pause'}
+                    </button>`
+                  : `<span class="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-500 text-[11px] font-extrabold shrink-0">✓ Ready</span>`
+              }
+            </div>
+
+            <div class="space-y-1">
+              <div class="flex items-center justify-between text-[10px] font-bold text-[var(--text-muted)]">
+                <span>8 Parallel Streams</span>
+                <span>${totalPct}%</span>
+              </div>
+              <div class="grid grid-cols-8 gap-1.5">
+                ${dl.chunks.map(c => `
+                  <div class="h-2.5 rounded-full bg-slate-500/20 overflow-hidden">
+                    <div class="h-full rounded-full transition-all duration-150 ${
+                      dl.status === 'completed' ? 'bg-emerald-400' : 'bg-gradient-to-r from-sky-400 to-indigo-400'
+                    }" style="width: ${c.progress}%"></div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // =====================================================================
+    // 6. DRAWERS & 3-DOT MENU CONTROLS
+    // =====================================================================
+    function openDownloadDrawer() {
+      renderDownloadsList();
+      document.getElementById('downloadBackdrop').classList.remove('pointer-events-none', 'opacity-0');
+      document.getElementById('downloadDrawer').classList.remove('translate-y-full');
+    }
+    function closeDownloadDrawer() {
+      document.getElementById('downloadBackdrop').classList.add('pointer-events-none', 'opacity-0');
+      document.getElementById('downloadDrawer').classList.add('translate-y-full');
+    }
+
+    function openTabsDrawer() {
+      renderTabsGrid();
+      document.getElementById('tabsBackdrop').classList.remove('pointer-events-none', 'opacity-0');
+      document.getElementById('tabsDrawer').classList.remove('translate-y-full');
+    }
+    function closeTabsDrawer() {
+      document.getElementById('tabsBackdrop').classList.add('pointer-events-none', 'opacity-0');
+      document.getElementById('tabsDrawer').classList.add('translate-y-full');
+    }
+
+    function createNewTab() {
+      const newId = Date.now();
+      tabs.push({ id: newId, title: 'Home', url: '', history: [''], historyIdx: 0 });
+      activeTabId = newId;
+      closeTabsDrawer();
+      renderBrowserState();
+      showToast('New tab opened');
+    }
+
+    function switchToTab(id) {
+      activeTabId = id;
+      closeTabsDrawer();
+      renderBrowserState();
+    }
+
+    function closeTab(e, id) {
+      e.stopPropagation();
+      if (tabs.length === 1) {
+        goHome();
+        closeTabsDrawer();
+        return;
+      }
+      tabs = tabs.filter(t => t.id !== id);
+      if (activeTabId === id) {
+        activeTabId = tabs[tabs.length - 1].id;
+      }
+      renderTabsGrid();
+      renderBrowserState();
+    }
+
+    function renderTabsGrid() {
+      document.getElementById('drawerTabCount').textContent = tabs.length;
+      document.getElementById('tabsGrid').innerHTML = tabs.map(t => {
+        const isCurrent = t.id === activeTabId;
+        return `
+          <div
+            onclick="switchToTab(${t.id})"
+            class="spring-tap liquid-glass rounded-2xl p-3.5 space-y-2 relative ${
+              isCurrent ? 'border-sky-400 ring-2 ring-sky-400/30' : ''
+            }">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-xs font-extrabold truncate">${escapeHtml(t.title)}</span>
+              <button type="button" onclick="closeTab(event, ${t.id})" aria-label="Close Tab" class="w-6 h-6 rounded-full bg-slate-500/20 text-[11px] font-bold flex items-center justify-center shrink-0">✕</button>
+            </div>
+            <p class="text-[10px] text-[var(--text-muted)] truncate">${escapeHtml(t.url || 'Animated Nature Home')}</p>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function openMenuDrawer() {
+      renderBookmarksAndHistory();
+      document.getElementById('menuBackdrop').classList.remove('pointer-events-none', 'opacity-0');
+      document.getElementById('menuDrawer').classList.remove('translate-y-full');
+    }
+    function closeMenuDrawer() {
+      document.getElementById('menuBackdrop').classList.add('pointer-events-none', 'opacity-0');
+      document.getElementById('menuDrawer').classList.add('translate-y-full');
+    }
+
+    function toggleDayNight() {
+      const html = document.documentElement;
+      const goingLight = html.classList.contains('dark');
+      html.classList.toggle('dark', !goingLight);
+      natureEngine.isNight = !goingLight;
+
+      document.getElementById('sunIcon').classList.toggle('hidden', goingLight);
+      document.getElementById('moonIcon').classList.toggle('hidden', !goingLight);
+      document.getElementById('menuSceneStatusText').textContent = goingLight ? 'Golden Dawn' : 'Starlit Night';
+      showToast(goingLight ? 'Golden Dawn Mode' : 'Starlit Night Mode');
+    }
+
+    function toggleIncognito() {
+      isIncognito = !isIncognito;
+      document.documentElement.classList.toggle('incognito', isIncognito);
+      document.getElementById('incognitoPill').classList.toggle('hidden', !isIncognito);
+      document.getElementById('incognitoStatusText').textContent = isIncognito ? 'Active' : 'Off';
+      showToast(isIncognito ? 'Private Browsing ON' : 'Private Browsing OFF');
+    }
+
+    function toggleDesktopSite() {
+      isDesktopSite = !isDesktopSite;
+      document.getElementById('desktopStatusText').textContent = isDesktopSite ? 'Active' : 'Off';
+      renderBrowserState();
+      showToast(isDesktopSite ? 'Desktop Site ON' : 'Mobile View ON');
+    }
+
+    function bookmarkCurrentPage() {
+      const tab = getActiveTab();
+      if (!tab.url) return;
+      if (!bookmarks.some(b => b.url === tab.url)) {
+        bookmarks.unshift({ title: tab.title, url: tab.url });
+      }
+      showToast('Page bookmarked');
+    }
+
+    function clearHistory() {
+      browsingHistory.length = 0;
+      renderBookmarksAndHistory();
+      showToast('History cleared');
+    }
+
+    function renderBookmarksAndHistory() {
+      document.getElementById('bookmarkCount').textContent = `${bookmarks.length} saved`;
+      document.getElementById('bookmarksList').innerHTML = bookmarks.map(b => `
+        <button type="button" onclick="closeMenuDrawer(); navigateTo('${b.url}')" class="w-full text-left py-1.5 px-2 rounded-xl hover:bg-white/10 flex items-center justify-between text-xs">
+          <span class="font-semibold truncate">${escapeHtml(b.title)}</span>
+          <span class="text-[10px] text-sky-400 shrink-0 ml-2">Open</span>
+        </button>
+      `).join('');
+
+      document.getElementById('historyList').innerHTML = browsingHistory.length
+        ? browsingHistory.slice(0, 4).map(h => `
+            <button type="button" onclick="closeMenuDrawer(); navigateTo('${h.url}')" class="w-full text-left py-1.5 px-2 rounded-xl hover:bg-white/10 flex items-center justify-between text-xs">
+              <span class="font-medium truncate">${escapeHtml(h.title)}</span>
+              <span class="text-[10px] text-[var(--text-muted)] shrink-0 ml-2">${escapeHtml(h.time)}</span>
+            </button>
+          `).join('')
+        : `<p class="text-[11px] text-[var(--text-muted)] px-2">No history recorded</p>`;
+    }
+
+    // =====================================================================
+    // HELPERS
+    // =====================================================================
+    let toastTimer;
+    function showToast(msg) {
+      const el = document.getElementById('miniToast');
+      el.textContent = msg;
+      el.classList.remove('opacity-0', 'translate-y-4');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.classList.add('opacity-0', 'translate-y-4');
+      }, 2000);
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      natureEngine.init();
+      updateNamazWidget();
+      setInterval(updateNamazWidget, 30000);
+      renderBrowserState();
+    });
+  </script>
+</body>
+</html>
+```

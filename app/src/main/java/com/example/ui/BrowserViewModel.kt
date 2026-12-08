@@ -1,0 +1,701 @@
+package com.example.ui
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.BookmarkEntity
+import com.example.data.local.BrowserDatabase
+import com.example.data.local.BrowserPreferences
+import com.example.data.local.BrowserRepository
+import com.example.data.local.BrowserSettings
+import com.example.data.local.HistoryEntity
+import com.example.download.ActiveDownloadItem
+import com.example.download.MultiChunkDownloader
+import com.example.namaz.NamazNotificationScheduler
+import com.example.namaz.NamazScheduleState
+import com.example.namaz.NamazTimeCalculator
+import com.example.shield.AiPageShieldService
+import com.example.shield.ContentShieldEngine
+import com.example.shield.ShieldInspectionResult
+import com.example.ui.quotes.PeacefulQuote
+import com.example.ui.quotes.UpliftingQuotes
+import com.example.update.AppUpdateManager
+import com.example.update.RemoteAppUpdate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+private const val TAG = "BrowserViewModel"
+
+data class BrowserTab(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String = "Home",
+    val url: String = "",
+    val isIncognito: Boolean = false,
+    val loadingProgress: Int = 0,
+    val isLoading: Boolean = false,
+    val canGoBack: Boolean = false,
+    val canGoForward: Boolean = false,
+    val isBlockedPage: Boolean = false,
+    val blockedReason: String = "",
+    val shieldStatus: String = "Shield Ready",
+    val blackoutCount: Int = 0
+)
+
+sealed interface WebViewCommand {
+    data class LoadUrl(val tabId: String, val url: String) : WebViewCommand
+    data class GoBack(val tabId: String) : WebViewCommand
+    data class GoForward(val tabId: String) : WebViewCommand
+    data class Reload(val tabId: String) : WebViewCommand
+    data class InjectJs(val tabId: String, val script: String) : WebViewCommand
+    data class FindAll(val tabId: String, val query: String) : WebViewCommand
+    data class FindNext(val tabId: String, val forward: Boolean) : WebViewCommand
+    data class DisposeTab(val tabId: String) : WebViewCommand
+}
+
+class BrowserViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val database = BrowserDatabase.getInstance(application)
+    private val repository = BrowserRepository(database.browserDao())
+    private val preferences = BrowserPreferences(application)
+    private val downloader = MultiChunkDownloader(application, repository)
+    private val aiShield = AiPageShieldService()
+
+    val settings: StateFlow<BrowserSettings> = preferences.settings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BrowserSettings())
+
+    val bookmarks: StateFlow<List<BookmarkEntity>> = repository.bookmarks
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val history: StateFlow<List<HistoryEntity>> = repository.history
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val downloads: StateFlow<List<ActiveDownloadItem>> = downloader.activeDownloads
+
+    private val _tabs = MutableStateFlow(listOf(BrowserTab()))
+    val tabs: StateFlow<List<BrowserTab>> = _tabs.asStateFlow()
+
+    private val _activeTabId = MutableStateFlow(_tabs.value.first().id)
+    val activeTabId: StateFlow<String> = _activeTabId.asStateFlow()
+
+    private val _urlBarText = MutableStateFlow("")
+    val urlBarText: StateFlow<String> = _urlBarText.asStateFlow()
+
+    private val _isDesktopSite = MutableStateFlow(false)
+    val isDesktopSite: StateFlow<Boolean> = _isDesktopSite.asStateFlow()
+
+    private val _showFindBar = MutableStateFlow(false)
+    val showFindBar: StateFlow<Boolean> = _showFindBar.asStateFlow()
+
+    private val _findQuery = MutableStateFlow("")
+    val findQuery: StateFlow<String> = _findQuery.asStateFlow()
+
+    private val _quoteIndex = MutableStateFlow(0)
+    val quoteIndex: StateFlow<Int> = _quoteIndex.asStateFlow()
+
+    private val _namazSchedule = MutableStateFlow(NamazTimeCalculator.computeSchedule(0))
+    val namazSchedule: StateFlow<NamazScheduleState> = _namazSchedule.asStateFlow()
+
+    private val _showNamazBanner = MutableStateFlow(false)
+    val showNamazBanner: StateFlow<Boolean> = _showNamazBanner.asStateFlow()
+
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    private val _aiStatusMessage = MutableStateFlow<String?>(null)
+    val aiStatusMessage: StateFlow<String?> = _aiStatusMessage.asStateFlow()
+
+    private val _webViewCommands = MutableSharedFlow<WebViewCommand>(extraBufferCapacity = 32)
+    val webViewCommands = _webViewCommands.asSharedFlow()
+
+    private val _availableUpdate = MutableStateFlow<RemoteAppUpdate?>(null)
+    val availableUpdate: StateFlow<RemoteAppUpdate?> = _availableUpdate.asStateFlow()
+
+    private val _isCheckingUpdate = MutableStateFlow(false)
+    val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
+
+    private val inspectedUrlsByTab = mutableMapOf<String, String>()
+    private val inspectionJobs = mutableMapOf<String, Job>()
+    private var bannerAutoHideJob: Job? = null
+    private var toastAutoHideJob: Job? = null
+    private var aiNoticeAutoHideJob: Job? = null
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val quickHosts = listOf(
+                "www.google.com",
+                "m.youtube.com",
+                "www.youtube.com",
+                "i.ytimg.com",
+                "github.com",
+                "f-droid.org",
+                "quran.com"
+            )
+            quickHosts.forEach { host ->
+                runCatching { java.net.InetAddress.getAllByName(host) }
+            }
+        }
+
+        viewModelScope.launch {
+            val initialBookmarks = repository.bookmarks.first()
+            repository.seedDefaultBookmarksIfEmpty(initialBookmarks.size)
+        }
+
+        viewModelScope.launch {
+            preferences.settings.collect { s ->
+                _namazSchedule.value = NamazTimeCalculator.computeSchedule(s.selectedCityIndex)
+                NamazNotificationScheduler.scheduleDailyReminders(
+                    context = getApplication(),
+                    cityIndex = s.selectedCityIndex,
+                    enabled = s.namazNotificationsEnabled
+                )
+                AppUpdateManager.schedulePeriodicChecks(
+                    context = getApplication(),
+                    enabled = AppUpdateManager.effectiveFeedUrl(getApplication(), s.updateFeedUrl).isNotBlank()
+                )
+            }
+        }
+
+        // Silent startup update check if update.json URL is configured
+        viewModelScope.launch {
+            delay(1500)
+            val s = preferences.settings.first()
+            val feedUrl = AppUpdateManager.effectiveFeedUrl(getApplication(), s.updateFeedUrl)
+            if (feedUrl.isNotBlank()) {
+                checkForAppUpdates(feedUrl = feedUrl, manual = false)
+            }
+        }
+
+        // Refresh Namaz countdown every 20 seconds
+        viewModelScope.launch {
+            while (isActive) {
+                delay(20_000)
+                val cityIdx = settings.value.selectedCityIndex
+                _namazSchedule.value = NamazTimeCalculator.computeSchedule(cityIdx)
+            }
+        }
+    }
+
+    fun getCurrentQuote(index: Int): PeacefulQuote =
+        UpliftingQuotes.items[index % UpliftingQuotes.items.size]
+
+    fun cycleQuote() {
+        _quoteIndex.update { (it + 1) % UpliftingQuotes.items.size }
+    }
+
+    fun getActiveTab(): BrowserTab =
+        _tabs.value.firstOrNull { it.id == _activeTabId.value } ?: _tabs.value.first()
+
+    fun onUrlBarTextChanged(value: String) {
+        _urlBarText.value = value
+    }
+
+    fun submitUrlOrSearch(rawInput: String) {
+        val resolved = ContentShieldEngine.enforceSafeSearchIfNeeded(rawInput)
+        if (resolved.isBlank()) return
+        navigateTo(resolved)
+    }
+
+    fun navigateTo(url: String, inNewTab: Boolean = false) {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank()) return
+
+        if (ContentShieldEngine.isStrictlyAdultUrl(cleanUrl)) {
+            val targetId = if (inNewTab) createNewTab(openHome = false) else _activeTabId.value
+            updateTab(targetId) {
+                it.copy(
+                    url = cleanUrl,
+                    title = "Blocked by Clean Shield",
+                    isBlockedPage = true,
+                    blockedReason = "Restricted 18+ domain blocked automatically.",
+                    isLoading = false,
+                    shieldStatus = "18+ Blocked"
+                )
+            }
+            _urlBarText.value = cleanUrl
+            showToast("Blocked 18+ site safely")
+            return
+        }
+
+        val targetId = if (inNewTab) createNewTab(openHome = false) else _activeTabId.value
+        inspectedUrlsByTab.remove(targetId)
+        _aiStatusMessage.value = null
+        // Pre-resolve target host DNS asynchronously so TLS/TCP connect starts immediately
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val host = android.net.Uri.parse(cleanUrl).host
+                if (!host.isNullOrBlank()) {
+                    java.net.InetAddress.getAllByName(host)
+                }
+            }
+        }
+        updateTab(targetId) {
+            it.copy(
+                url = cleanUrl,
+                isBlockedPage = false,
+                blockedReason = "",
+                isLoading = true,
+                loadingProgress = 12,
+                shieldStatus = "Scanning…"
+            )
+        }
+        _urlBarText.value = cleanUrl
+        _webViewCommands.tryEmit(WebViewCommand.LoadUrl(targetId, cleanUrl))
+    }
+
+    fun goHome() {
+        val id = _activeTabId.value
+        inspectionJobs[id]?.cancel()
+        inspectedUrlsByTab.remove(id)
+        _aiStatusMessage.value = null
+        updateTab(id) {
+            it.copy(
+                url = "",
+                title = "Home",
+                isBlockedPage = false,
+                blockedReason = "",
+                isLoading = false,
+                loadingProgress = 0,
+                shieldStatus = "Shield Ready",
+                blackoutCount = 0
+            )
+        }
+        _urlBarText.value = ""
+        _showFindBar.value = false
+    }
+
+    fun navigateBack() {
+        val tab = getActiveTab()
+        if (tab.url.isBlank()) return
+        if (tab.canGoBack) {
+            _webViewCommands.tryEmit(WebViewCommand.GoBack(tab.id))
+        } else {
+            goHome()
+        }
+    }
+
+    fun navigateForward() {
+        val tab = getActiveTab()
+        if (tab.canGoForward) {
+            _webViewCommands.tryEmit(WebViewCommand.GoForward(tab.id))
+        }
+    }
+
+    fun reloadCurrentTab() {
+        val tab = getActiveTab()
+        if (tab.url.isBlank()) {
+            cycleQuote()
+            showToast("Refreshed")
+        } else {
+            inspectedUrlsByTab.remove(tab.id)
+            _webViewCommands.tryEmit(WebViewCommand.Reload(tab.id))
+        }
+    }
+
+    fun createNewTab(incognito: Boolean = false, openHome: Boolean = true): String {
+        val newTab = BrowserTab(isIncognito = incognito)
+        _tabs.update { it + newTab }
+        _activeTabId.value = newTab.id
+        if (openHome) {
+            _urlBarText.value = ""
+        }
+        return newTab.id
+    }
+
+    fun switchToTab(tabId: String) {
+        if (_tabs.value.none { it.id == tabId }) return
+        _activeTabId.value = tabId
+        val tab = getActiveTab()
+        _urlBarText.value = tab.url
+    }
+
+    fun closeTab(tabId: String) {
+        inspectionJobs[tabId]?.cancel()
+        inspectedUrlsByTab.remove(tabId)
+        _webViewCommands.tryEmit(WebViewCommand.DisposeTab(tabId))
+
+        val current = _tabs.value
+        if (current.size <= 1) {
+            val fresh = BrowserTab()
+            _tabs.value = listOf(fresh)
+            _activeTabId.value = fresh.id
+            _urlBarText.value = ""
+            return
+        }
+
+        val idx = current.indexOfFirst { it.id == tabId }
+        val updated = current.filterNot { it.id == tabId }
+        _tabs.value = updated
+        if (_activeTabId.value == tabId) {
+            val nextIdx = (idx - 1).coerceIn(0, updated.lastIndex)
+            val nextTab = updated[nextIdx]
+            _activeTabId.value = nextTab.id
+            _urlBarText.value = nextTab.url
+        }
+    }
+
+    fun toggleIncognitoOnNewOrCurrentTab() {
+        val active = getActiveTab()
+        val nextIncognito = !active.isIncognito
+        updateTab(active.id) { it.copy(isIncognito = nextIncognito) }
+        showToast(if (nextIncognito) "Private Tab ON" else "Private Tab OFF")
+    }
+
+    fun toggleDesktopSite() {
+        _isDesktopSite.update { !it }
+        val tab = getActiveTab()
+        if (tab.url.isNotBlank()) {
+            _webViewCommands.tryEmit(WebViewCommand.Reload(tab.id))
+        }
+        showToast(if (_isDesktopSite.value) "Desktop Site ON" else "Mobile View ON")
+    }
+
+    fun toggleDayNightScene() {
+        viewModelScope.launch {
+            val next = !settings.value.isNightScene
+            preferences.setNightScene(next)
+            showToast(if (next) "Starlit Night Mode" else "Golden Dawn Mode")
+        }
+    }
+
+    fun toggleAiShield() {
+        viewModelScope.launch {
+            val next = !settings.value.aiShieldEnabled
+            preferences.setAiShieldEnabled(next)
+            showToast(if (next) "AI Visual Shield ON" else "AI Visual Shield OFF")
+        }
+    }
+
+    fun toggleAdBlock() {
+        viewModelScope.launch {
+            val next = !settings.value.adBlockEnabled
+            preferences.setAdBlockEnabled(next)
+            showToast(if (next) "Ad Blocker ON" else "Ad Blocker OFF")
+        }
+    }
+
+    fun toggleNamazNotifications() {
+        viewModelScope.launch {
+            val next = !settings.value.namazNotificationsEnabled
+            preferences.setNamazNotificationsEnabled(next)
+            showToast(if (next) "Namaz Alerts ON" else "Namaz Alerts OFF")
+        }
+    }
+
+    fun selectNamazCity(index: Int) {
+        viewModelScope.launch {
+            preferences.setCityIndex(index)
+            val city = NamazTimeCalculator.supportedCities.getOrElse(index) {
+                NamazTimeCalculator.supportedCities[0]
+            }
+            showToast("Namaz city: ${city.name}")
+        }
+    }
+
+    fun onWebPageProgress(tabId: String, progress: Int) {
+        val current = _tabs.value.firstOrNull { it.id == tabId } ?: return
+        val nextLoading = progress < 100
+        if (current.loadingProgress == progress && current.isLoading == nextLoading) return
+        updateTab(tabId) {
+            it.copy(
+                loadingProgress = progress,
+                isLoading = nextLoading
+            )
+        }
+    }
+
+    fun onWebPageMetadataUpdate(
+        tabId: String,
+        url: String,
+        title: String,
+        canGoBack: Boolean,
+        canGoForward: Boolean
+    ) {
+        val current = _tabs.value.firstOrNull { it.id == tabId } ?: return
+        val effectiveTitle = title.ifBlank { url.removePrefix("https://").removePrefix("http://") }
+        if (current.url == url &&
+            current.title == effectiveTitle &&
+            current.canGoBack == canGoBack &&
+            current.canGoForward == canGoForward
+        ) {
+            return
+        }
+
+        updateTab(tabId) {
+            it.copy(
+                url = url,
+                title = effectiveTitle,
+                canGoBack = canGoBack,
+                canGoForward = canGoForward
+            )
+        }
+        if (tabId == _activeTabId.value && current.url != url) {
+            _urlBarText.value = url
+        }
+    }
+
+    fun recoverFromRendererCrash(tabId: String) {
+        val current = _tabs.value.firstOrNull { it.id == tabId } ?: return
+        showToast("Recovered heavy page automatically")
+        if (current.url.isNotBlank()) {
+            _webViewCommands.tryEmit(WebViewCommand.LoadUrl(tabId, current.url))
+        }
+    }
+
+    fun onWebPageFinished(
+        tabId: String,
+        url: String,
+        title: String,
+        canGoBack: Boolean,
+        canGoForward: Boolean
+    ) {
+        onWebPageMetadataUpdate(tabId, url, title, canGoBack, canGoForward)
+        updateTab(tabId) { it.copy(isLoading = false, loadingProgress = 100) }
+
+        val tab = _tabs.value.firstOrNull { it.id == tabId } ?: return
+        if (!tab.isIncognito && url.startsWith("http")) {
+            viewModelScope.launch {
+                repository.addHistory(title.ifBlank { url }, url)
+            }
+        }
+    }
+
+    fun inspectRenderedPage(
+        tabId: String,
+        url: String,
+        domPayloadJson: String,
+        viewportBitmap: Bitmap?
+    ) {
+        if (!settings.value.aiShieldEnabled) {
+            viewportBitmap?.recycle()
+            updateTab(tabId) { it.copy(shieldStatus = "AI Shield Off") }
+            return
+        }
+        if (ContentShieldEngine.isTrustedFastHost(url)) {
+            viewportBitmap?.recycle()
+            _aiStatusMessage.value = null
+            updateTab(tabId) { it.copy(shieldStatus = "Shield Verified", blackoutCount = 0) }
+            return
+        }
+        if (inspectedUrlsByTab[tabId] == url) {
+            viewportBitmap?.recycle()
+            return
+        }
+        inspectedUrlsByTab[tabId] = url
+        inspectionJobs[tabId]?.cancel()
+
+        updateTab(tabId) { it.copy(shieldStatus = "AI Scanning…") }
+
+        inspectionJobs[tabId] = viewModelScope.launch {
+            try {
+                val result = aiShield.inspectPage(domPayloadJson, viewportBitmap)
+                when (result) {
+                    is ShieldInspectionResult.Clean -> {
+                        _aiStatusMessage.value = null
+                        updateTab(tabId) {
+                            it.copy(shieldStatus = "AI Clean", blackoutCount = 0)
+                        }
+                    }
+                    is ShieldInspectionResult.BlackoutElements -> {
+                        _aiStatusMessage.value = null
+                        val script = ContentShieldEngine.buildBlackoutScript(result.elementIds)
+                        _webViewCommands.tryEmit(WebViewCommand.InjectJs(tabId, script))
+                        updateTab(tabId) {
+                            it.copy(
+                                shieldStatus = "AI Shielded (${result.elementIds.size})",
+                                blackoutCount = result.elementIds.size
+                            )
+                        }
+                    }
+                    is ShieldInspectionResult.BlockEntirePage -> {
+                        _aiStatusMessage.value = null
+                        updateTab(tabId) {
+                            it.copy(
+                                isBlockedPage = true,
+                                blockedReason = result.reason.ifBlank { "18+ restricted content detected by AI Shield." },
+                                shieldStatus = "AI Blocked 18+"
+                            )
+                        }
+                    }
+                    is ShieldInspectionResult.Error -> {
+                        Log.e(TAG, "AI shield inspection error: ${result.message}")
+                        updateTab(tabId) { it.copy(shieldStatus = "Local Shield Active") }
+                        showAiNotice(result.message)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                viewportBitmap?.recycle()
+            }
+        }
+    }
+
+    private fun showAiNotice(message: String) {
+        _aiStatusMessage.value = message
+        aiNoticeAutoHideJob?.cancel()
+        aiNoticeAutoHideJob = viewModelScope.launch {
+            delay(3500)
+            _aiStatusMessage.value = null
+        }
+    }
+
+    fun bookmarkCurrentPage() {
+        val tab = getActiveTab()
+        if (tab.url.isBlank()) {
+            showToast("Open a website first to bookmark")
+            return
+        }
+        viewModelScope.launch {
+            val added = repository.toggleBookmark(tab.title, tab.url)
+            showToast(if (added) "Page bookmarked" else "Bookmark removed")
+        }
+    }
+
+    fun removeBookmark(id: Long) {
+        viewModelScope.launch { repository.removeBookmark(id) }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch {
+            repository.clearHistory()
+            showToast("History cleared")
+        }
+    }
+
+    fun startFastDownload(
+        url: String,
+        contentDisposition: String? = null,
+        mimeType: String? = null,
+        userAgent: String? = null,
+        refererUrl: String? = null
+    ) {
+        val item = downloader.startDownload(url, contentDisposition, mimeType, userAgent, refererUrl)
+        showToast("Download started: ${item.filename}")
+    }
+
+    fun pauseDownload(id: String) = downloader.pauseDownload(id)
+    fun resumeDownload(id: String) = downloader.resumeDownload(id)
+    fun removeDownload(id: String) = downloader.removeDownload(id)
+
+    fun openDownloadedFile(item: ActiveDownloadItem) {
+        val opened = downloader.openDownloadedFile(item)
+        if (!opened) {
+            showToast("Saved in device Downloads/${item.filename}")
+        }
+    }
+
+    fun toggleFindBar() {
+        val next = !_showFindBar.value
+        _showFindBar.value = next
+        if (!next) {
+            _findQuery.value = ""
+            _webViewCommands.tryEmit(WebViewCommand.FindAll(getActiveTab().id, ""))
+        }
+    }
+
+    fun updateFindQuery(query: String) {
+        _findQuery.value = query
+        _webViewCommands.tryEmit(WebViewCommand.FindAll(getActiveTab().id, query))
+    }
+
+    fun findNext(forward: Boolean) {
+        _webViewCommands.tryEmit(WebViewCommand.FindNext(getActiveTab().id, forward))
+    }
+
+    fun triggerNamazAlertTest() {
+        val schedule = _namazSchedule.value
+        _showNamazBanner.value = true
+        NamazNotificationScheduler.playGentleChime()
+        NamazNotificationScheduler.postNotification(
+            context = getApplication(),
+            waqtName = schedule.nextWaqt.name,
+            displayTime = schedule.nextWaqt.displayTime,
+            cityName = schedule.city.name
+        )
+        bannerAutoHideJob?.cancel()
+        bannerAutoHideJob = viewModelScope.launch {
+            delay(5000)
+            _showNamazBanner.value = false
+        }
+    }
+
+    fun dismissNamazBanner() {
+        bannerAutoHideJob?.cancel()
+        _showNamazBanner.value = false
+    }
+
+    fun showToast(msg: String) {
+        _toastMessage.value = msg
+        toastAutoHideJob?.cancel()
+        toastAutoHideJob = viewModelScope.launch {
+            delay(2400)
+            _toastMessage.value = null
+        }
+    }
+
+    fun saveAndCheckUpdateFeed(feedUrlInput: String) {
+        viewModelScope.launch {
+            val cleaned = feedUrlInput.trim()
+            preferences.setUpdateFeedUrl(cleaned)
+            val effective = AppUpdateManager.effectiveFeedUrl(getApplication(), cleaned)
+            AppUpdateManager.schedulePeriodicChecks(getApplication(), effective.isNotBlank())
+            if (effective.isBlank()) {
+                showToast("Enter your GitHub raw update.json URL first")
+            } else {
+                checkForAppUpdates(feedUrl = effective, manual = true)
+            }
+        }
+    }
+
+    fun dismissAvailableUpdate() {
+        _availableUpdate.value = null
+    }
+
+    private suspend fun checkForAppUpdates(feedUrl: String, manual: Boolean) {
+        if (_isCheckingUpdate.value) return
+        _isCheckingUpdate.value = true
+        try {
+            val result = AppUpdateManager.fetchManifest(feedUrl)
+            result.onSuccess { remote ->
+                if (remote != null && AppUpdateManager.isNewerVersion(remote.versionCode)) {
+                    _availableUpdate.value = remote
+                    val currentSettings = preferences.settings.first()
+                    if (remote.versionCode > currentSettings.lastNotifiedUpdateCode || manual) {
+                        AppUpdateManager.postUpdateNotification(getApplication(), remote)
+                        preferences.setLastNotifiedUpdateCode(remote.versionCode)
+                    }
+                } else if (manual) {
+                    showToast("You're on the latest DewLeaf version")
+                }
+            }.onFailure { err ->
+                if (manual) {
+                    showToast("Update check failed: ${err.message ?: "Network error"}")
+                }
+            }
+        } finally {
+            _isCheckingUpdate.value = false
+        }
+    }
+
+    private fun updateTab(tabId: String, transform: (BrowserTab) -> BrowserTab) {
+        _tabs.update { list ->
+            list.map { if (it.id == tabId) transform(it) else it }
+        }
+    }
+}
