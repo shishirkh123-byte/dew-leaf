@@ -85,5 +85,10 @@ class ExampleRobolectricTest {
         assertFalse(AppUpdateManager.isNewerVersion(1, currentVersionCode = 1))
         assertTrue(AppUpdateManager.hasValidDownloadUrl(parsed.apkUrl))
         assertFalse(AppUpdateManager.hasValidDownloadUrl("REPLACE_WITH_APK_DOWNLOAD_URL"))
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals(
+            "https://raw.githubusercontent.com/shishirkh123-byte/dew-leaf/main/update.json",
+            AppUpdateManager.defaultFeedUrl(context)
+        )
     }
 }

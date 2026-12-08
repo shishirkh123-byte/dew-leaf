@@ -13,7 +13,7 @@
     <string name="namaz_channel_description">Timely daily reminders for Fajr, Dhuhr, Asr, Maghrib, and Isha</string>
     <string name="update_channel_name">App Update Alerts</string>
     <string name="update_channel_description">Notifications when a new DewLeaf release is available</string>
-    <string name="default_update_feed_url" translatable="false"></string>
+    <string name="default_update_feed_url" translatable="false">https://raw.githubusercontent.com/shishirkh123-byte/dew-leaf/main/update.json</string>
     <string name="ai_shield_blocked_title">Clean Browsing Protection</string>
     <string name="ai_shield_blocked_subtitle">This page was blocked because it contains strictly restricted adult content.</string>
     <string name="go_home_button">Return to Home</string>
