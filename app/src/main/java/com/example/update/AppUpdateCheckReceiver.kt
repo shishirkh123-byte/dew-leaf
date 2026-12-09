@@ -23,8 +23,9 @@ class AppUpdateCheckReceiver : BroadcastReceiver() {
                 if (AppUpdateManager.isNewerVersion(remote.versionCode) &&
                     remote.versionCode > settings.lastNotifiedUpdateCode
                 ) {
-                    AppUpdateManager.postUpdateNotification(context, remote)
-                    prefs.setLastNotifiedUpdateCode(remote.versionCode)
+                    if (AppUpdateManager.postUpdateNotification(context, remote)) {
+                        prefs.setLastNotifiedUpdateCode(remote.versionCode)
+                    }
                 }
             } finally {
                 pendingResult.finish()

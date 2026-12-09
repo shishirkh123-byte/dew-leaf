@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.BrowserDatabase
 import com.example.data.local.BrowserPreferences
@@ -129,6 +130,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _isCheckingUpdate = MutableStateFlow(false)
     val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
 
+    private val _updateCheckStatus = MutableStateFlow<String?>(null)
+    val updateCheckStatus: StateFlow<String?> = _updateCheckStatus.asStateFlow()
+
+    private val _shouldPromptNotificationPermission = MutableStateFlow(false)
+    val shouldPromptNotificationPermission: StateFlow<Boolean> = _shouldPromptNotificationPermission.asStateFlow()
+
     private val inspectedUrlsByTab = mutableMapOf<String, String>()
     private val inspectionJobs = mutableMapOf<String, Job>()
     private var bannerAutoHideJob: Job? = null
@@ -173,8 +180,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
         // Silent startup update check if update.json URL is configured
         viewModelScope.launch {
-            delay(1500)
+            delay(1000)
             val s = preferences.settings.first()
+            if (!s.hasPromptedNotificationPermission) {
+                _shouldPromptNotificationPermission.value = true
+            }
             val feedUrl = AppUpdateManager.effectiveFeedUrl(getApplication(), s.updateFeedUrl)
             if (feedUrl.isNotBlank()) {
                 checkForAppUpdates(feedUrl = feedUrl, manual = false)
@@ -571,6 +581,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.removeBookmark(id) }
     }
 
+    fun removeHistoryItem(id: Long) {
+        viewModelScope.launch { repository.removeHistoryItem(id) }
+    }
+
     fun clearHistory() {
         viewModelScope.launch {
             repository.clearHistory()
@@ -649,6 +663,33 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun markNotificationPermissionPrompted() {
+        _shouldPromptNotificationPermission.value = false
+        viewModelScope.launch {
+            preferences.setHasPromptedNotificationPermission(true)
+        }
+    }
+
+    fun onUpdateNotificationPermissionGranted() {
+        viewModelScope.launch {
+            val pendingUpdate = _availableUpdate.value
+            if (pendingUpdate != null && AppUpdateManager.isNewerVersion(pendingUpdate.versionCode)) {
+                val posted = AppUpdateManager.postUpdateNotification(getApplication(), pendingUpdate)
+                if (posted) {
+                    preferences.setLastNotifiedUpdateCode(pendingUpdate.versionCode)
+                    _updateCheckStatus.value =
+                        "Update ready: v${pendingUpdate.versionName} (code ${pendingUpdate.versionCode}) — notification sent"
+                }
+            } else {
+                val s = preferences.settings.first()
+                val feedUrl = AppUpdateManager.effectiveFeedUrl(getApplication(), s.updateFeedUrl)
+                if (feedUrl.isNotBlank()) {
+                    checkForAppUpdates(feedUrl = feedUrl, manual = true)
+                }
+            }
+        }
+    }
+
     fun saveAndCheckUpdateFeed(feedUrlInput: String) {
         viewModelScope.launch {
             val cleaned = feedUrlInput.trim()
@@ -656,7 +697,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val effective = AppUpdateManager.effectiveFeedUrl(getApplication(), cleaned)
             AppUpdateManager.schedulePeriodicChecks(getApplication(), effective.isNotBlank())
             if (effective.isBlank()) {
-                showToast("Enter your GitHub raw update.json URL first")
+                val msg = "Enter your GitHub raw update.json URL first"
+                _updateCheckStatus.value = msg
+                showToast(msg)
             } else {
                 checkForAppUpdates(feedUrl = effective, manual = true)
             }
@@ -670,6 +713,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private suspend fun checkForAppUpdates(feedUrl: String, manual: Boolean) {
         if (_isCheckingUpdate.value) return
         _isCheckingUpdate.value = true
+        if (manual) {
+            _updateCheckStatus.value = "Checking GitHub update.json…"
+        }
         try {
             val result = AppUpdateManager.fetchManifest(feedUrl)
             result.onSuccess { remote ->
@@ -677,15 +723,37 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     _availableUpdate.value = remote
                     val currentSettings = preferences.settings.first()
                     if (remote.versionCode > currentSettings.lastNotifiedUpdateCode || manual) {
-                        AppUpdateManager.postUpdateNotification(getApplication(), remote)
-                        preferences.setLastNotifiedUpdateCode(remote.versionCode)
+                        val posted = AppUpdateManager.postUpdateNotification(getApplication(), remote)
+                        if (posted) {
+                            preferences.setLastNotifiedUpdateCode(remote.versionCode)
+                            _updateCheckStatus.value =
+                                "Update ready: v${remote.versionName} (code ${remote.versionCode}) — notification sent"
+                        } else {
+                            _updateCheckStatus.value =
+                                "Update found: v${remote.versionName} (code ${remote.versionCode}) — allow notifications to get alerts"
+                        }
+                    } else {
+                        _updateCheckStatus.value =
+                            "Update available: v${remote.versionName} (code ${remote.versionCode})"
                     }
-                } else if (manual) {
-                    showToast("You're on the latest DewLeaf version")
+                } else if (remote != null) {
+                    val statusMsg =
+                        "Up to date: installed v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE}), GitHub has code ${remote.versionCode}"
+                    _updateCheckStatus.value = statusMsg
+                    if (manual) {
+                        showToast("You're on the latest DewLeaf version (code ${BuildConfig.VERSION_CODE})")
+                    }
                 }
             }.onFailure { err ->
+                val rawErr = err.message ?: "Network error"
+                val statusMsg = if (rawErr.contains("HTTP 404", ignoreCase = true)) {
+                    "Check failed (HTTP 404) — make sure dew-leaf repo is Public & update.json is on main"
+                } else {
+                    "Update check failed: $rawErr"
+                }
+                _updateCheckStatus.value = statusMsg
                 if (manual) {
-                    showToast("Update check failed: ${err.message ?: "Network error"}")
+                    showToast(statusMsg)
                 }
             }
         } finally {

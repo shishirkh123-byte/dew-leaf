@@ -118,14 +118,14 @@ object AppUpdateManager {
         }
     }
 
-    fun postUpdateNotification(context: Context, update: RemoteAppUpdate) {
+    fun postUpdateNotification(context: Context, update: RemoteAppUpdate): Boolean {
         ensureChannel(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
+            if (!granted) return false
         }
 
         val targetIntent = if (hasValidDownloadUrl(update.apkUrl)) {
@@ -149,7 +149,8 @@ object AppUpdateManager {
             "Tap to download DewLeaf v${update.versionName}"
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification_leaf)
+            .setColor(0xFF10B981.toInt())
             .setContentTitle("DewLeaf Update Ready — v${update.versionName}")
             .setContentText(summary)
             .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
@@ -158,7 +159,10 @@ object AppUpdateManager {
             .setContentIntent(contentIntent)
             .build()
 
-        NotificationManagerCompat.from(context).notify(UPDATE_NOTIFICATION_ID, notification)
+        return runCatching {
+            NotificationManagerCompat.from(context).notify(UPDATE_NOTIFICATION_ID, notification)
+            true
+        }.getOrDefault(false)
     }
 
     fun openUpdateUrl(context: Context, apkUrl: String): Boolean {

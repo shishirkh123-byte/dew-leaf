@@ -34,6 +34,8 @@ class BrowserRepository(private val dao: BrowserDao) {
         dao.insertHistory(HistoryEntity(title = title.ifBlank { url }, url = url))
     }
 
+    suspend fun removeHistoryItem(id: Long) = dao.deleteHistoryById(id)
+
     suspend fun clearHistory() = dao.clearHistory()
 
     suspend fun saveDownloadRecord(record: DownloadRecordEntity) = dao.upsertDownload(record)

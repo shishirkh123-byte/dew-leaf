@@ -20,7 +20,8 @@ data class BrowserSettings(
     val namazNotificationsEnabled: Boolean = true,
     val selectedCityIndex: Int = 0,
     val updateFeedUrl: String = "",
-    val lastNotifiedUpdateCode: Int = 0
+    val lastNotifiedUpdateCode: Int = 0,
+    val hasPromptedNotificationPermission: Boolean = false
 )
 
 class BrowserPreferences(private val context: Context) {
@@ -32,6 +33,7 @@ class BrowserPreferences(private val context: Context) {
         val CITY_INDEX = intPreferencesKey("city_index")
         val UPDATE_FEED_URL = stringPreferencesKey("update_feed_url")
         val LAST_NOTIFIED_UPDATE_CODE = intPreferencesKey("last_notified_update_code")
+        val HAS_PROMPTED_NOTIF_PERMISSION = booleanPreferencesKey("has_prompted_notif_permission")
     }
 
     val settings: Flow<BrowserSettings> = context.dataStore.data.map { prefs ->
@@ -42,7 +44,8 @@ class BrowserPreferences(private val context: Context) {
             namazNotificationsEnabled = prefs[Keys.NAMAZ_NOTIFS] ?: true,
             selectedCityIndex = prefs[Keys.CITY_INDEX] ?: 0,
             updateFeedUrl = prefs[Keys.UPDATE_FEED_URL] ?: "",
-            lastNotifiedUpdateCode = prefs[Keys.LAST_NOTIFIED_UPDATE_CODE] ?: 0
+            lastNotifiedUpdateCode = prefs[Keys.LAST_NOTIFIED_UPDATE_CODE] ?: 0,
+            hasPromptedNotificationPermission = prefs[Keys.HAS_PROMPTED_NOTIF_PERMISSION] ?: false
         )
     }
 
@@ -72,5 +75,9 @@ class BrowserPreferences(private val context: Context) {
 
     suspend fun setLastNotifiedUpdateCode(versionCode: Int) {
         context.dataStore.edit { it[Keys.LAST_NOTIFIED_UPDATE_CODE] = versionCode }
+    }
+
+    suspend fun setHasPromptedNotificationPermission(prompted: Boolean) {
+        context.dataStore.edit { it[Keys.HAS_PROMPTED_NOTIF_PERMISSION] = prompted }
     }
 }

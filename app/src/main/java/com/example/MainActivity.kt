@@ -90,6 +90,7 @@ import com.example.ui.components.BrowserFloatingDock
 import com.example.ui.components.BrowserMenuSheet
 import com.example.ui.components.BrowserWebViewStage
 import com.example.ui.components.DownloadsBottomSheet
+import com.example.ui.components.HistoryLayerScreen
 import com.example.ui.components.HomeOverlayScreen
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.NamazReminderBanner
@@ -180,6 +181,8 @@ fun NoorBrowserApp(
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
+    val updateCheckStatus by viewModel.updateCheckStatus.collectAsStateWithLifecycle()
+    val shouldPromptNotificationPermission by viewModel.shouldPromptNotificationPermission.collectAsStateWithLifecycle()
 
     val activeTab = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
     val isHome = activeTab.url.isBlank() && !activeTab.isBlockedPage
@@ -192,6 +195,8 @@ fun NoorBrowserApp(
     var showDownloadsSheet by rememberSaveable { mutableStateOf(false) }
     var showTabsSheet by rememberSaveable { mutableStateOf(false) }
     var showMenuSheet by rememberSaveable { mutableStateOf(false) }
+    var showHistoryLayer by rememberSaveable { mutableStateOf(false) }
+    var pendingNotificationPurpose by rememberSaveable { mutableStateOf("namaz") }
     var fullscreenVideoView by remember { mutableStateOf<View?>(null) }
     var fullscreenVideoCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var pendingFileChooserCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
@@ -317,11 +322,42 @@ fun NoorBrowserApp(
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            viewModel.triggerNamazAlertTest()
-        } else {
-            viewModel.showToast("Notification permission denied; showing in-app alert")
-            viewModel.triggerNamazAlertTest()
+        when (pendingNotificationPurpose) {
+            "update" -> {
+                if (granted) {
+                    viewModel.onUpdateNotificationPermissionGranted()
+                } else {
+                    viewModel.showToast("Notification permission denied; enable in Android Settings for update alerts")
+                }
+            }
+            "startup" -> {
+                if (granted) {
+                    viewModel.onUpdateNotificationPermissionGranted()
+                }
+            }
+            else -> {
+                if (granted) {
+                    viewModel.triggerNamazAlertTest()
+                } else {
+                    viewModel.showToast("Notification permission denied; showing in-app alert")
+                    viewModel.triggerNamazAlertTest()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(shouldPromptNotificationPermission) {
+        if (shouldPromptNotificationPermission) {
+            viewModel.markNotificationPermissionPrompted()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                pendingNotificationPurpose = "startup"
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
     }
 
@@ -331,7 +367,7 @@ fun NoorBrowserApp(
         }
     }
 
-    BackHandler(enabled = fullscreenVideoView != null || !isHome || showDownloadsSheet || showTabsSheet || showMenuSheet || showFindBar) {
+    BackHandler(enabled = fullscreenVideoView != null || showHistoryLayer || !isHome || showDownloadsSheet || showTabsSheet || showMenuSheet || showFindBar) {
         when {
             fullscreenVideoView != null -> {
                 val cb = fullscreenVideoCallback
@@ -339,6 +375,7 @@ fun NoorBrowserApp(
                 fullscreenVideoCallback = null
                 cb?.onCustomViewHidden()
             }
+            showHistoryLayer -> showHistoryLayer = false
             showDownloadsSheet -> showDownloadsSheet = false
             showTabsSheet -> showTabsSheet = false
             showMenuSheet -> showMenuSheet = false
@@ -432,6 +469,7 @@ fun NoorBrowserApp(
                                         Manifest.permission.POST_NOTIFICATIONS
                                     ) != PackageManager.PERMISSION_GRANTED
                                 ) {
+                                    pendingNotificationPurpose = "namaz"
                                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 } else {
                                     viewModel.triggerNamazAlertTest()
@@ -552,8 +590,9 @@ fun NoorBrowserApp(
                     isIncognito = activeTab.isIncognito,
                     isDesktopSite = isDesktopSite,
                     isCheckingUpdate = isCheckingUpdate,
+                    updateCheckStatus = updateCheckStatus,
+                    historyCount = history.size,
                     bookmarks = bookmarks,
-                    history = history,
                     onToggleIncognito = { viewModel.toggleIncognitoOnNewOrCurrentTab() },
                     onToggleDesktopSite = { viewModel.toggleDesktopSite() },
                     onToggleDayNight = { viewModel.toggleDayNightScene() },
@@ -561,10 +600,10 @@ fun NoorBrowserApp(
                     onToggleAdBlock = { viewModel.toggleAdBlock() },
                     onToggleNamazNotifs = { viewModel.toggleNamazNotifications() },
                     onOpenFindInPage = { viewModel.toggleFindBar() },
+                    onOpenHistoryLayer = { showHistoryLayer = true },
                     onSelectCity = { viewModel.selectNamazCity(it) },
                     onOpenUrl = { url -> viewModel.navigateTo(url) },
                     onDeleteBookmark = { id -> viewModel.removeBookmark(id) },
-                    onClearHistory = { viewModel.clearHistory() },
                     onCheckForUpdates = { feedUrl ->
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             ContextCompat.checkSelfPermission(
@@ -572,11 +611,27 @@ fun NoorBrowserApp(
                                 Manifest.permission.POST_NOTIFICATIONS
                             ) != PackageManager.PERMISSION_GRANTED
                         ) {
+                            pendingNotificationPurpose = "update"
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
                         viewModel.saveAndCheckUpdateFeed(feedUrl)
                     },
                     onDismiss = { showMenuSheet = false }
+                )
+            }
+
+            // 5a. Dedicated Chrome-Style History Layer
+            AnimatedVisibility(
+                visible = showHistoryLayer,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                HistoryLayerScreen(
+                    history = history,
+                    onBack = { showHistoryLayer = false },
+                    onOpenUrl = { url -> viewModel.navigateTo(url) },
+                    onDeleteItem = { id -> viewModel.removeHistoryItem(id) },
+                    onClearAll = { viewModel.clearHistory() }
                 )
             }
 

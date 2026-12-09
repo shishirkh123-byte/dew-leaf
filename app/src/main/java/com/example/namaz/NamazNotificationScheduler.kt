@@ -101,7 +101,8 @@ object NamazNotificationScheduler {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification_leaf)
+            .setColor(0xFF10B981.toInt())
             .setContentTitle("$waqtName Waqt — $displayTime")
             .setContentText("Peaceful Namaz reminder for $cityName. Take a quiet moment to pray.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)

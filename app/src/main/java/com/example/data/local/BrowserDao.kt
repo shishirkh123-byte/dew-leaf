@@ -23,11 +23,14 @@ interface BrowserDao {
     @Query("DELETE FROM bookmarks WHERE id = :id")
     suspend fun deleteBookmarkById(id: Long)
 
-    @Query("SELECT * FROM history ORDER BY visitedAt DESC LIMIT 100")
+    @Query("SELECT * FROM history ORDER BY visitedAt DESC LIMIT 500")
     fun getRecentHistory(): Flow<List<HistoryEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertHistory(entry: HistoryEntity)
+
+    @Query("DELETE FROM history WHERE id = :id")
+    suspend fun deleteHistoryById(id: Long)
 
     @Query("DELETE FROM history")
     suspend fun clearHistory()

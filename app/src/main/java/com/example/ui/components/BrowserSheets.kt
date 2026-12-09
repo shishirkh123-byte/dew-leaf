@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,10 +12,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -24,11 +29,16 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FindInPage
 import androidx.compose.material.icons.filled.History
@@ -36,6 +46,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WbSunny
@@ -82,6 +93,7 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalNoorGlassPalette
 import com.example.update.AppUpdateManager
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -470,8 +482,9 @@ fun BrowserMenuSheet(
     isIncognito: Boolean,
     isDesktopSite: Boolean,
     isCheckingUpdate: Boolean,
+    updateCheckStatus: String?,
+    historyCount: Int,
     bookmarks: List<BookmarkEntity>,
-    history: List<HistoryEntity>,
     onToggleIncognito: () -> Unit,
     onToggleDesktopSite: () -> Unit,
     onToggleDayNight: () -> Unit,
@@ -479,17 +492,16 @@ fun BrowserMenuSheet(
     onToggleAdBlock: () -> Unit,
     onToggleNamazNotifs: () -> Unit,
     onOpenFindInPage: () -> Unit,
+    onOpenHistoryLayer: () -> Unit,
     onSelectCity: (Int) -> Unit,
     onOpenUrl: (String) -> Unit,
     onDeleteBookmark: (Long) -> Unit,
-    onClearHistory: () -> Unit,
     onCheckForUpdates: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val palette = LocalNoorGlassPalette.current
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val timeFormatter = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
     var feedUrlInput by remember(settings.updateFeedUrl) {
         mutableStateOf(AppUpdateManager.effectiveFeedUrl(context, settings.updateFeedUrl))
     }
@@ -705,67 +717,60 @@ fun BrowserMenuSheet(
             }
 
             item {
-                LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
+                LiquidGlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("open_history_layer_card")
+                        .clickable {
+                            onDismiss()
+                            onOpenHistoryLayer()
+                        }
+                ) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accent.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Filled.History, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp))
-                                Text("Recent History", style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                                Icon(
+                                    imageVector = Icons.Filled.History,
+                                    contentDescription = "History",
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
-                            TextButton(onClick = onClearHistory) {
-                                Text("Clear", color = Color(0xFFFB7185))
-                            }
-                        }
-
-                        if (history.isEmpty()) {
-                            Text(
-                                text = "No history recorded",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.textMuted,
-                                modifier = Modifier.padding(horizontal = 6.dp)
-                            )
-                        } else {
-                            history.take(6).forEach { h ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            onDismiss()
-                                            onOpenUrl(h.url)
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = h.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = palette.textPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = timeFormatter.format(Date(h.visitedAt)),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = palette.textMuted,
-                                        modifier = Modifier.padding(start = 8.dp)
-                                    )
-                                }
+                            Column {
+                                Text(
+                                    text = "History",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = if (historyCount == 0) "No browsing history yet"
+                                    else "$historyCount visited pages · View all",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textMuted
+                                )
                             }
                         }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Open History",
+                            tint = palette.textSecondary
+                        )
                     }
                 }
             }
@@ -827,6 +832,351 @@ fun BrowserMenuSheet(
                                 text = if (isCheckingUpdate) "Checking for updates…" else "Save & Check for Updates",
                                 fontWeight = FontWeight.Bold
                             )
+                        }
+                        if (!updateCheckStatus.isNullOrBlank()) {
+                            val statusColor = when {
+                                updateCheckStatus.contains("notification sent", ignoreCase = true) ||
+                                    updateCheckStatus.contains("Update ready", ignoreCase = true) -> palette.emerald
+                                updateCheckStatus.contains("failed", ignoreCase = true) ||
+                                    updateCheckStatus.contains("allow notifications", ignoreCase = true) -> Color(0xFFF59E0B)
+                                else -> palette.textSecondary
+                            }
+                            Text(
+                                text = updateCheckStatus,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = statusColor,
+                                modifier = Modifier.testTag("update_check_status_text")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Developer contact option at the very bottom of Settings
+            item {
+                val devUrl = "https://wa.me/Visionary_0"
+                LiquidGlassCard(
+                    borderTint = palette.emerald.copy(alpha = 0.4f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("developer_whatsapp_card")
+                        .clickable {
+                            onDismiss()
+                            val launched = runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(devUrl)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                                true
+                            }.getOrDefault(false)
+                            if (!launched) {
+                                onOpenUrl(devUrl)
+                            }
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.emerald.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Code,
+                                    contentDescription = "Developer",
+                                    tint = palette.emerald,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Developer",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = "WhatsApp · wa.me/Visionary_0",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.emerald
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = "Open Developer WhatsApp",
+                            tint = palette.emerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun HistoryLayerScreen(
+    history: List<HistoryEntity>,
+    onBack: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onDeleteItem: (Long) -> Unit,
+    onClearAll: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalNoorGlassPalette.current
+    var searchQuery by remember { mutableStateOf("") }
+    val timeFormatter = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
+    val dateHeaderFormatter = remember { SimpleDateFormat("EEE, MMM d, yyyy", Locale.getDefault()) }
+
+    val filteredHistory = remember(history, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) history
+        else history.filter {
+            it.title.lowercase().contains(q) || it.url.lowercase().contains(q)
+        }
+    }
+
+    val groupedByDay = remember(filteredHistory) {
+        val todayCal = Calendar.getInstance()
+        val yesterdayCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+        val itemCal = Calendar.getInstance()
+
+        filteredHistory.groupBy { item ->
+            itemCal.timeInMillis = item.visitedAt
+            when {
+                itemCal.get(Calendar.YEAR) == todayCal.get(Calendar.YEAR) &&
+                    itemCal.get(Calendar.DAY_OF_YEAR) == todayCal.get(Calendar.DAY_OF_YEAR) -> "Today"
+                itemCal.get(Calendar.YEAR) == yesterdayCal.get(Calendar.YEAR) &&
+                    itemCal.get(Calendar.DAY_OF_YEAR) == yesterdayCal.get(Calendar.DAY_OF_YEAR) -> "Yesterday"
+                else -> dateHeaderFormatter.format(Date(item.visitedAt))
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(palette.baseBackground)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top Chrome-style History Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("history_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = palette.textPrimary
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "History",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary
+                        )
+                        Text(
+                            text = "${history.size} items",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textMuted
+                        )
+                    }
+                }
+
+                if (history.isNotEmpty()) {
+                    TextButton(
+                        onClick = onClearAll,
+                        modifier = Modifier.testTag("history_clear_all_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteSweep,
+                            contentDescription = null,
+                            tint = Color(0xFFFB7185),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Clear All",
+                            color = Color(0xFFFB7185),
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(start = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            // Search bar
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                singleLine = true,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = "Search History",
+                        tint = palette.textMuted
+                    )
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Clear Search",
+                                tint = palette.textMuted
+                            )
+                        }
+                    }
+                },
+                placeholder = { Text("Search history…", fontSize = 13.sp) },
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 10.dp)
+                    .testTag("history_search_input")
+            )
+
+            if (filteredHistory.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.History,
+                            contentDescription = null,
+                            tint = palette.textMuted,
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Text(
+                            text = if (history.isEmpty()) "No browsing history yet" else "No matching pages found",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textPrimary
+                        )
+                        Text(
+                            text = if (history.isEmpty()) "Pages you visit in standard tabs will appear here chronologically."
+                            else "Try searching with a different keyword or domain.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textMuted
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    groupedByDay.forEach { (dayLabel, entries) ->
+                        item(key = "header_$dayLabel") {
+                            Text(
+                                text = dayLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.accent,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp, start = 4.dp)
+                            )
+                        }
+                        items(entries, key = { it.id }) { entry ->
+                            LiquidGlassCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onBack()
+                                        onOpenUrl(entry.url)
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(palette.accent.copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Public,
+                                            contentDescription = null,
+                                            tint = palette.accent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = entry.title.ifBlank { entry.url },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = entry.url,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.textMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = timeFormatter.format(Date(entry.visitedAt)),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.textSecondary
+                                    )
+                                    IconButton(
+                                        onClick = { onDeleteItem(entry.id) },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Remove History Entry",
+                                            tint = palette.textMuted,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
