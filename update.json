@@ -1,7 +1,7 @@
 {
-  "versionCode": 3,
-  "versionName": "1.0.2",
+  "versionCode": 4,
+  "versionName": "1.0.3",
   "apkUrl": "https://github.com/shishirkh123-byte/dew-leaf/releases/latest",
-  "changelog": "R8 code protection enabled, cleaner Developer contact button & stability polish.",
+  "changelog": "Direct in-app APK update downloader with automatic install prompt (no external browser needed).",
   "forceUpdate": false
 }

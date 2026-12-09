@@ -203,10 +203,19 @@ class MultiChunkDownloader(
                 val totalBytes = probe?.contentLength ?: -1L
                 val supportsRange = (probe?.acceptRanges == true) && totalBytes >= 256 * 1024L
 
+                val candidateName = probe?.resolvedFilename ?: item.filename
+                val resolvedMime = probe?.resolvedMime
+                    ?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+                    ?: if (candidateName.endsWith(".apk", ignoreCase = true)) {
+                        "application/vnd.android.package-archive"
+                    } else {
+                        item.mimeType
+                    }
+
                 updateItem(item.id) {
                     it.copy(
-                        filename = probe?.resolvedFilename ?: it.filename,
-                        mimeType = probe?.resolvedMime ?: it.mimeType,
+                        filename = candidateName,
+                        mimeType = resolvedMime,
                         totalBytes = totalBytes,
                         isMultiThreaded = supportsRange,
                         status = DownloadStatus.DOWNLOADING
@@ -592,11 +601,16 @@ class MultiChunkDownloader(
     }
 
     private fun savePartsToDownloads(filename: String, mimeType: String, parts: List<File>): Uri {
+        val effectiveMime = if (filename.endsWith(".apk", ignoreCase = true)) {
+            "application/vnd.android.package-archive"
+        } else {
+            mimeType
+        }
         val buffer = ByteArray(64 * 1024)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, filename)
-                put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                put(MediaStore.Downloads.MIME_TYPE, effectiveMime)
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val resolver = context.contentResolver
@@ -638,10 +652,15 @@ class MultiChunkDownloader(
 
     fun openDownloadedFile(item: ActiveDownloadItem): Boolean {
         val uriString = item.localUri ?: return false
-        return try {
+        val effectiveMime = if (item.filename.endsWith(".apk", ignoreCase = true)) {
+            "application/vnd.android.package-archive"
+        } else {
+            item.mimeType
+        }
+        val openedDirect = try {
             val uri = Uri.parse(uriString)
             val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, item.mimeType)
+                setDataAndType(uri, effectiveMime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
@@ -649,6 +668,15 @@ class MultiChunkDownloader(
         } catch (_: Exception) {
             false
         }
+        if (openedDirect) return true
+
+        return runCatching {
+            val downloadsIntent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(downloadsIntent)
+            true
+        }.getOrDefault(false)
     }
 
     private fun updateItem(id: String, transform: (ActiveDownloadItem) -> ActiveDownloadItem) {

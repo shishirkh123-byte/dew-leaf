@@ -301,6 +301,24 @@ private fun DownloadProgressCard(
                             Icon(Icons.Filled.PlayArrow, contentDescription = "Resume Download", tint = palette.accent)
                         }
                     }
+                    DownloadStatus.COMPLETED -> {
+                        Button(
+                            onClick = onOpen,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.emerald,
+                                contentColor = Color(0xFF050811)
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text(
+                                text = if (item.filename.endsWith(".apk", ignoreCase = true)) "Install" else "Open",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                     else -> {}
                 }
 

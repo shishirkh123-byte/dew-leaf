@@ -13,6 +13,7 @@ import com.example.data.local.BrowserRepository
 import com.example.data.local.BrowserSettings
 import com.example.data.local.HistoryEntity
 import com.example.download.ActiveDownloadItem
+import com.example.download.DownloadStatus
 import com.example.download.MultiChunkDownloader
 import com.example.namaz.NamazNotificationScheduler
 import com.example.namaz.NamazScheduleState
@@ -746,7 +747,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             showToast("Preparing DewLeaf v${update.versionName} download…")
             val resolved = AppUpdateManager.resolveDirectApkDownload(update.apkUrl)
             resolved.onSuccess { directApkUrl ->
-                downloader.startDownload(
+                val started = downloader.startDownload(
                     url = directApkUrl,
                     contentDisposition = "attachment; filename=\"DewLeaf-v${update.versionName}.apk\"",
                     mimeType = "application/vnd.android.package-archive"
@@ -757,6 +758,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 _updateCheckStatus.value = "Downloading DewLeaf v${update.versionName} APK in Downloads…"
                 onOpenDownloads()
                 showToast("Downloading DewLeaf v${update.versionName} APK…")
+
+                val finishedList = downloader.activeDownloads.first { list ->
+                    val current = list.firstOrNull { it.id == started.id }
+                    current == null ||
+                        current.status == DownloadStatus.COMPLETED ||
+                        current.status == DownloadStatus.FAILED
+                }
+                val finished = finishedList.firstOrNull { it.id == started.id }
+                if (finished != null && finished.status == DownloadStatus.COMPLETED) {
+                    _updateCheckStatus.value = "DewLeaf v${update.versionName} ready — tap Install"
+                    val opened = downloader.openDownloadedFile(finished)
+                    if (!opened) {
+                        showToast("Saved to Downloads — tap ${finished.filename} to install")
+                    }
+                }
             }.onFailure { err ->
                 val msg = err.message.orEmpty()
                 if (!update.forceUpdate) {
