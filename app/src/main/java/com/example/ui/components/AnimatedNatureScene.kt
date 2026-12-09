@@ -283,6 +283,20 @@ fun AnimatedNatureScene(
         } else null
     }
 
+    val sunTintFilter = remember(isNight) {
+        val tint = if (isNight) Color(0xFF93C5FD) else Color(0xFFFEF08A)
+        ColorFilter.tint(tint, BlendMode.SrcIn)
+    }
+    val leafTintFilters = remember(isNight) {
+        val alpha = if (isNight) 0.42f else 0.22f
+        val colors = if (isNight) {
+            listOf(Color(0xFF6EE7B7), Color(0xFF93C5FD), Color(0xFFA7F3D0))
+        } else {
+            listOf(Color(0xFFFFE082), Color(0xFFD9F99D), Color(0xFFFCD34D))
+        }
+        colors.map { ColorFilter.tint(it.copy(alpha = alpha), BlendMode.SrcAtop) }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -327,14 +341,13 @@ fun AnimatedNatureScene(
         }
 
         // 2. Zero-allocation 144Hz atmospheric overlay: sun/moon bloom, soft bokeh fireflies (night), photorealistic oak leaves
-        if (animate) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawSunbeamShimmer(isNight, timeSec, fireflyGlowBitmap)
-                if (isNight) {
-                    drawNightFireflies(timeSec, fireflies, fireflyGlowBitmap)
-                }
-                drawPhotoFallingLeaves(isNight, timeSec, fallingLeaves, leafBitmap)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            if (!animate) return@Canvas
+            drawSunbeamShimmer(isNight, timeSec, fireflyGlowBitmap, sunTintFilter)
+            if (isNight) {
+                drawNightFireflies(timeSec, fireflies, fireflyGlowBitmap)
             }
+            drawPhotoFallingLeaves(timeSec, fallingLeaves, leafBitmap, leafTintFilters)
         }
     }
 }
@@ -380,7 +393,8 @@ private fun createSoftBokehBitmap(): ImageBitmap {
 private fun DrawScope.drawSunbeamShimmer(
     isNight: Boolean,
     timeSec: Float,
-    glowBitmap: ImageBitmap
+    glowBitmap: ImageBitmap,
+    sunTintFilter: ColorFilter
 ) {
     val w = size.width
     val h = size.height
@@ -389,7 +403,6 @@ private fun DrawScope.drawSunbeamShimmer(
     val pulse = 0.78f + 0.22f * sin(timeSec * 0.65f)
     val diameter = (minOf(w, h) * 0.78f).roundToInt().coerceAtLeast(16)
     val half = diameter / 2
-    val tint = if (isNight) Color(0xFF93C5FD) else Color(0xFFFEF08A)
 
     drawImage(
         image = glowBitmap,
@@ -398,7 +411,7 @@ private fun DrawScope.drawSunbeamShimmer(
         dstOffset = IntOffset(cx.roundToInt() - half, cy.roundToInt() - half),
         dstSize = IntSize(diameter, diameter),
         alpha = (if (isNight) 0.14f else 0.22f) * pulse,
-        colorFilter = ColorFilter.tint(tint, BlendMode.SrcIn)
+        colorFilter = sunTintFilter
     )
 }
 
@@ -433,10 +446,10 @@ private fun DrawScope.drawNightFireflies(
 }
 
 private fun DrawScope.drawPhotoFallingLeaves(
-    isNight: Boolean,
     timeSec: Float,
     leaves: List<PhotoFallingLeaf>,
-    leafBitmap: ImageBitmap
+    leafBitmap: ImageBitmap,
+    leafTintFilters: List<ColorFilter>
 ) {
     val w = size.width
     val h = size.height
@@ -451,20 +464,6 @@ private fun DrawScope.drawPhotoFallingLeaves(
         val drawW = (leaf.sizeDp * density).roundToInt().coerceAtLeast(12)
         val drawH = (leaf.sizeDp * density * tumbleFactor).roundToInt().coerceAtLeast(6)
 
-        val tintColor = if (isNight) {
-            when (leaf.tintSeed) {
-                0 -> Color(0xFF6EE7B7)
-                1 -> Color(0xFF93C5FD)
-                else -> Color(0xFFA7F3D0)
-            }
-        } else {
-            when (leaf.tintSeed) {
-                0 -> Color(0xFFFFE082)
-                1 -> Color(0xFFD9F99D)
-                else -> Color(0xFFFCD34D)
-            }
-        }
-
         withTransform({
             rotate(degrees = leaf.rotationDeg, pivot = Offset(cx, cy))
         }) {
@@ -475,10 +474,7 @@ private fun DrawScope.drawPhotoFallingLeaves(
                 dstOffset = IntOffset((cx - drawW / 2f).roundToInt(), (cy - drawH / 2f).roundToInt()),
                 dstSize = IntSize(drawW, drawH),
                 alpha = leaf.depthAlpha,
-                colorFilter = ColorFilter.tint(
-                    color = tintColor.copy(alpha = if (isNight) 0.42f else 0.22f),
-                    blendMode = BlendMode.SrcAtop
-                )
+                colorFilter = leafTintFilters[leaf.tintSeed % leafTintFilters.size]
             )
         }
     }

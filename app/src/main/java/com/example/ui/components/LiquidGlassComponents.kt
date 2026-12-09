@@ -56,22 +56,26 @@ fun LiquidGlassCard(
     content: @Composable BoxScope.() -> Unit
 ) {
     val palette = LocalNoorGlassPalette.current
-    val glassFillBrush = if (strong) {
-        Brush.verticalGradient(
-            colors = listOf(palette.glassCardStrong, palette.glassCard)
-        )
-    } else {
-        Brush.verticalGradient(
-            colors = listOf(palette.glassCard, palette.glassCardBottom)
+    val glassFillBrush = remember(palette, strong) {
+        if (strong) {
+            Brush.verticalGradient(
+                colors = listOf(palette.glassCardStrong, palette.glassCard)
+            )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(palette.glassCard, palette.glassCardBottom)
+            )
+        }
+    }
+    val borderBrush = remember(palette, borderTint) {
+        Brush.linearGradient(
+            colors = listOf(
+                borderTint ?: palette.glassSpecular,
+                borderTint?.copy(alpha = 0.25f) ?: palette.glassBorder.copy(alpha = 0.45f),
+                borderTint?.copy(alpha = 0.55f) ?: palette.glassBorder
+            )
         )
     }
-    val borderBrush = Brush.linearGradient(
-        colors = listOf(
-            borderTint ?: palette.glassSpecular,
-            borderTint?.copy(alpha = 0.25f) ?: palette.glassBorder.copy(alpha = 0.45f),
-            borderTint?.copy(alpha = 0.55f) ?: palette.glassBorder
-        )
-    )
 
     Box(
         modifier = modifier
@@ -150,15 +154,16 @@ fun NamazReminderBanner(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                val badgeBrush = remember(palette) {
+                    Brush.linearGradient(
+                        colors = listOf(palette.amber, palette.emerald)
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(palette.amber, palette.emerald)
-                            )
-                        ),
+                        .background(badgeBrush),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(

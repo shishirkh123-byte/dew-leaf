@@ -65,9 +65,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,6 +86,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.BookmarkEntity
@@ -95,6 +102,9 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalNoorGlassPalette
 import com.example.update.AppUpdateManager
 import com.example.update.RemoteAppUpdate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -331,6 +341,12 @@ private fun DownloadProgressCard(
             }
 
             // 8 Parallel Stream Bars
+            val completedChunkBrush = remember(palette) {
+                Brush.horizontalGradient(listOf(palette.emerald, palette.emerald))
+            }
+            val activeChunkBrush = remember(palette) {
+                Brush.horizontalGradient(listOf(palette.accent, Color(0xFF818CF8)))
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -348,11 +364,8 @@ private fun DownloadProgressCard(
                                 .fillMaxWidth(frac.coerceIn(0f, 1f))
                                 .fillMaxHeight()
                                 .background(
-                                    if (item.status == DownloadStatus.COMPLETED) {
-                                        Brush.horizontalGradient(listOf(palette.emerald, palette.emerald))
-                                    } else {
-                                        Brush.horizontalGradient(listOf(palette.accent, Color(0xFF818CF8)))
-                                    }
+                                    if (item.status == DownloadStatus.COMPLETED) completedChunkBrush
+                                    else activeChunkBrush
                                 )
                         )
                     }
@@ -524,7 +537,30 @@ fun BrowserMenuSheet(
 ) {
     val palette = LocalNoorGlassPalette.current
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val coroutineScope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var notificationsAllowed by remember { mutableStateOf(true) }
+
+    LaunchedEffect(context) {
+        notificationsAllowed = withContext(Dispatchers.IO) {
+            AppUpdateManager.areNotificationsEnabled(context)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                coroutineScope.launch {
+                    notificationsAllowed = withContext(Dispatchers.IO) {
+                        AppUpdateManager.areNotificationsEnabled(context)
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -539,7 +575,7 @@ fun BrowserMenuSheet(
             contentPadding = PaddingValues(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item {
+            item(key = "menu_header") {
                 Text(
                     text = stringResource(R.string.browser_controls_title),
                     style = MaterialTheme.typography.titleMedium,
@@ -547,7 +583,7 @@ fun BrowserMenuSheet(
                 )
             }
 
-            item {
+            item(key = "menu_row_1") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -579,7 +615,7 @@ fun BrowserMenuSheet(
                 }
             }
 
-            item {
+            item(key = "menu_row_2") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -614,7 +650,7 @@ fun BrowserMenuSheet(
                 }
             }
 
-            item {
+            item(key = "namaz_city_card") {
                 LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier
@@ -652,7 +688,10 @@ fun BrowserMenuSheet(
                         }
 
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            itemsIndexed(NamazTimeCalculator.supportedCities) { idx, city ->
+                            itemsIndexed(
+                                items = NamazTimeCalculator.supportedCities,
+                                key = { _, city -> city.name }
+                            ) { idx, city ->
                                 val selected = idx == settings.selectedCityIndex
                                 Box(
                                     modifier = Modifier
@@ -681,7 +720,7 @@ fun BrowserMenuSheet(
                 }
             }
 
-            item {
+            item(key = "bookmarks_card") {
                 LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier
@@ -705,30 +744,32 @@ fun BrowserMenuSheet(
                         }
 
                         bookmarks.forEach { b ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        onDismiss()
-                                        onOpenUrl(b.url)
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = b.title,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = palette.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = { onDeleteBookmark(b.id) },
-                                    modifier = Modifier.size(28.dp)
+                            key(b.id) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            onDismiss()
+                                            onOpenUrl(b.url)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Remove Bookmark", tint = palette.textMuted, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        text = b.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = { onDeleteBookmark(b.id) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Remove Bookmark", tint = palette.textMuted, modifier = Modifier.size(14.dp))
+                                    }
                                 }
                             }
                         }
@@ -736,7 +777,7 @@ fun BrowserMenuSheet(
                 }
             }
 
-            item {
+            item(key = "history_card") {
                 LiquidGlassCard(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -795,8 +836,7 @@ fun BrowserMenuSheet(
                 }
             }
 
-            item {
-                val notificationsAllowed = AppUpdateManager.areNotificationsEnabled(context)
+            item(key = "app_updates_card") {
                 LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier
@@ -903,7 +943,7 @@ fun BrowserMenuSheet(
             }
 
             // Developer contact option at the very bottom of Settings
-            item {
+            item(key = "developer_card") {
                 val devUrl = "https://wa.me/Visionary_0"
                 LiquidGlassCard(
                     borderTint = palette.emerald.copy(alpha = 0.4f),

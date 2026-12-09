@@ -292,6 +292,16 @@ fun HomeOverlayScreen(
                         )
                     }
 
+                    val openGitHub = androidx.compose.runtime.remember(onNavigateUrl) {
+                        { onNavigateUrl("https://github.com/trending") }
+                    }
+                    val openFDroid = androidx.compose.runtime.remember(onNavigateUrl) {
+                        { onNavigateUrl("https://f-droid.org") }
+                    }
+                    val openQuran = androidx.compose.runtime.remember(onNavigateUrl) {
+                        { onNavigateUrl("https://quran.com") }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -308,7 +318,7 @@ fun HomeOverlayScreen(
                             label = "GitHub",
                             icon = Icons.Filled.Code,
                             tint = palette.textPrimary,
-                            onClick = { onNavigateUrl("https://github.com/trending") },
+                            onClick = openGitHub,
                             testTag = "shortcut_github",
                             modifier = Modifier.weight(1f)
                         )
@@ -316,7 +326,7 @@ fun HomeOverlayScreen(
                             label = "F-Droid",
                             icon = Icons.Filled.Shield,
                             tint = palette.amber,
-                            onClick = { onNavigateUrl("https://f-droid.org") },
+                            onClick = openFDroid,
                             testTag = "shortcut_fdroid",
                             modifier = Modifier.weight(1f)
                         )
@@ -324,7 +334,7 @@ fun HomeOverlayScreen(
                             label = "Quran",
                             icon = Icons.Filled.MenuBook,
                             tint = palette.emerald,
-                            onClick = { onNavigateUrl("https://quran.com") },
+                            onClick = openQuran,
                             testTag = "shortcut_quran",
                             modifier = Modifier.weight(1f)
                         )
@@ -343,6 +353,8 @@ fun HomeOverlayScreen(
     }
 }
 
+private val QuickShortcutShape = RoundedCornerShape(16.dp)
+
 @Composable
 private fun QuickShortcutItem(
     label: String,
@@ -355,7 +367,7 @@ private fun QuickShortcutItem(
     val palette = LocalNoorGlassPalette.current
     SpringGlassBox(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
+        shape = QuickShortcutShape,
         modifier = modifier
             .minimumInteractiveComponentSize()
             .testTag(testTag)
@@ -370,9 +382,9 @@ private fun QuickShortcutItem(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(QuickShortcutShape)
                     .background(tint.copy(alpha = 0.16f))
-                    .border(1.dp, tint.copy(alpha = 0.28f), RoundedCornerShape(16.dp)),
+                    .border(1.dp, tint.copy(alpha = 0.28f), QuickShortcutShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(

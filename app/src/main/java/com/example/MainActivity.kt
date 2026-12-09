@@ -56,7 +56,6 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -414,8 +413,9 @@ fun NoorBrowserApp(
         val palette = LocalNoorGlassPalette.current
         val showNatureBackdrop = isHome || activeTab.isBlockedPage
         val isFullscreenVideo = fullscreenVideoView != null
+        val anyOverlayOpen = showMenuSheet || showTabsSheet || showDownloadsSheet || showHistoryLayer || availableUpdate != null
         val view = LocalView.current
-        SideEffect {
+        LaunchedEffect(isFullscreenVideo, showNatureBackdrop, settings.isNightScene) {
             val activity = view.context as? Activity
             val window = activity?.window
             if (window != null) {
@@ -437,6 +437,59 @@ fun NoorBrowserApp(
             }
         }
 
+        val onGoHome = remember(viewModel) { { viewModel.goHome() } }
+        val onToggleDayNight = remember(viewModel) { { viewModel.toggleDayNightScene() } }
+        val onCycleQuote = remember(viewModel) { { viewModel.cycleQuote() } }
+        val onFocusUrlBar = remember(urlFocusRequester) { { urlFocusRequester.requestFocus() } }
+        val onNavigateUrl = remember(viewModel) { { url: String -> viewModel.navigateTo(url) } }
+        val onOpenDownloads = remember { { showDownloadsSheet = true } }
+        val onOpenTabs = remember { { showTabsSheet = true } }
+        val onOpenMenu = remember { { showMenuSheet = true } }
+        val onDismissMenu = remember { { showMenuSheet = false } }
+        val onDismissTabs = remember { { showTabsSheet = false } }
+        val onDismissDownloads = remember { { showDownloadsSheet = false } }
+        val onDismissHistory = remember { { showHistoryLayer = false } }
+        val onOpenHistory = remember { { showHistoryLayer = true } }
+        val onUrlChange = remember(viewModel) { { text: String -> viewModel.onUrlBarTextChanged(text) } }
+        val onSubmitUrl = remember(viewModel) { { viewModel.submitUrlOrSearch(viewModel.urlBarText.value) } }
+        val onReload = remember(viewModel) { { viewModel.reloadCurrentTab() } }
+        val onBack = remember(viewModel) { { viewModel.navigateBack() } }
+        val onForward = remember(viewModel) { { viewModel.navigateForward() } }
+        val onBookmarkClick = remember(viewModel) { { viewModel.bookmarkCurrentPage() } }
+        val onFindQueryChange = remember(viewModel) { { q: String -> viewModel.updateFindQuery(q) } }
+        val onFindNext = remember(viewModel) { { fwd: Boolean -> viewModel.findNext(fwd) } }
+        val onCloseFindBar = remember(viewModel) { { viewModel.toggleFindBar() } }
+        val onDismissNamazBanner = remember(viewModel) { { viewModel.dismissNamazBanner() } }
+        val onTestNamazAlert = remember(viewModel, context, notificationPermissionLauncher) {
+            {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    pendingNotificationPurpose = "namaz"
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    viewModel.triggerNamazAlertTest()
+                }
+            }
+        }
+        val onCheckForUpdates = remember(viewModel, context, notificationPermissionLauncher) {
+            {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    pendingNotificationPurpose = "update"
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                viewModel.resetUpdateFeedToDefault()
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -446,11 +499,11 @@ fun NoorBrowserApp(
                     else Color(0xFFFFFFFF)
                 )
         ) {
-            // 1. Live GPU Nature Scene (active ONLY on Home / Blocked pages so webpages occupy 100% of screen)
+            // 1. Live GPU Nature Scene (pauses automatically while sheets/layers or webpages are active for 144Hz smoothness)
             if (showNatureBackdrop) {
                 AnimatedNatureScene(
                     isNight = settings.isNightScene,
-                    animate = true,
+                    animate = !anyOverlayOpen,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -465,8 +518,8 @@ fun NoorBrowserApp(
                             TopBrowserHeader(
                                 isIncognito = activeTab.isIncognito,
                                 isNight = settings.isNightScene,
-                                onHomeClick = { viewModel.goHome() },
-                                onToggleDayNight = { viewModel.toggleDayNightScene() }
+                                onHomeClick = onGoHome,
+                                onToggleDayNight = onToggleDayNight
                             )
                         }
                     }
@@ -485,23 +538,11 @@ fun NoorBrowserApp(
                             namazSchedule = namazSchedule,
                             quote = viewModel.getCurrentQuote(quoteIndex),
                             quoteRotationCount = quoteIndex,
-                            onTestNamazAlert = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                    ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.POST_NOTIFICATIONS
-                                    ) != PackageManager.PERMISSION_GRANTED
-                                ) {
-                                    pendingNotificationPurpose = "namaz"
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    viewModel.triggerNamazAlertTest()
-                                }
-                            },
-                            onCycleQuote = { viewModel.cycleQuote() },
-                            onFocusUrlBar = { urlFocusRequester.requestFocus() },
-                            onNavigateUrl = { url -> viewModel.navigateTo(url) },
-                            onOpenDownloads = { showDownloadsSheet = true }
+                            onTestNamazAlert = onTestNamazAlert,
+                            onCycleQuote = onCycleQuote,
+                            onFocusUrlBar = onFocusUrlBar,
+                            onNavigateUrl = onNavigateUrl,
+                            onOpenDownloads = onOpenDownloads
                         )
                     } else {
                         BrowserWebViewStage(
@@ -509,7 +550,7 @@ fun NoorBrowserApp(
                             poolHolder = webViewPoolHolder,
                             callbacks = webViewCallbacks,
                             isDesktopSite = isDesktopSite,
-                            onReturnHome = { viewModel.goHome() }
+                            onReturnHome = onGoHome
                         )
                     }
                 }
@@ -524,19 +565,19 @@ fun NoorBrowserApp(
                     showFindBar = showFindBar,
                     findQuery = findQuery,
                     urlFocusRequester = urlFocusRequester,
-                    onUrlChange = { viewModel.onUrlBarTextChanged(it) },
-                    onSubmitUrl = { viewModel.submitUrlOrSearch(urlBarText) },
-                    onReload = { viewModel.reloadCurrentTab() },
-                    onBack = { viewModel.navigateBack() },
-                    onForward = { viewModel.navigateForward() },
-                    onHome = { viewModel.goHome() },
-                    onOpenDownloads = { showDownloadsSheet = true },
-                    onOpenTabs = { showTabsSheet = true },
-                    onOpenMenu = { showMenuSheet = true },
-                    onBookmarkClick = { viewModel.bookmarkCurrentPage() },
-                    onFindQueryChange = { viewModel.updateFindQuery(it) },
-                    onFindNext = { forward -> viewModel.findNext(forward) },
-                    onCloseFindBar = { viewModel.toggleFindBar() }
+                    onUrlChange = onUrlChange,
+                    onSubmitUrl = onSubmitUrl,
+                    onReload = onReload,
+                    onBack = onBack,
+                    onForward = onForward,
+                    onHome = onGoHome,
+                    onOpenDownloads = onOpenDownloads,
+                    onOpenTabs = onOpenTabs,
+                    onOpenMenu = onOpenMenu,
+                    onBookmarkClick = onBookmarkClick,
+                    onFindQueryChange = onFindQueryChange,
+                    onFindNext = onFindNext,
+                    onCloseFindBar = onCloseFindBar
                 )
             }
 
@@ -546,7 +587,7 @@ fun NoorBrowserApp(
                 waqtName = namazSchedule.nextWaqt.name,
                 displayTime = namazSchedule.nextWaqt.displayTime,
                 cityName = namazSchedule.city.name,
-                onDismiss = { viewModel.dismissNamazBanner() },
+                onDismiss = onDismissNamazBanner,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
@@ -586,7 +627,7 @@ fun NoorBrowserApp(
                     onResume = { viewModel.resumeDownload(it) },
                     onRemove = { viewModel.removeDownload(it) },
                     onOpenFile = { viewModel.openDownloadedFile(it) },
-                    onDismiss = { showDownloadsSheet = false }
+                    onDismiss = onDismissDownloads
                 )
             }
 
@@ -603,7 +644,7 @@ fun NoorBrowserApp(
                         viewModel.createNewTab(incognito = incognito)
                         showTabsSheet = false
                     },
-                    onDismiss = { showTabsSheet = false }
+                    onDismiss = onDismissTabs
                 )
             }
 
@@ -619,31 +660,20 @@ fun NoorBrowserApp(
                     bookmarks = bookmarks,
                     onToggleIncognito = { viewModel.toggleIncognitoOnNewOrCurrentTab() },
                     onToggleDesktopSite = { viewModel.toggleDesktopSite() },
-                    onToggleDayNight = { viewModel.toggleDayNightScene() },
+                    onToggleDayNight = onToggleDayNight,
                     onToggleAiShield = { viewModel.toggleAiShield() },
                     onToggleAdBlock = { viewModel.toggleAdBlock() },
                     onToggleNamazNotifs = { viewModel.toggleNamazNotifications() },
-                    onOpenFindInPage = { viewModel.toggleFindBar() },
-                    onOpenHistoryLayer = { showHistoryLayer = true },
+                    onOpenFindInPage = onCloseFindBar,
+                    onOpenHistoryLayer = onOpenHistory,
                     onSelectCity = { viewModel.selectNamazCity(it) },
-                    onOpenUrl = { url -> viewModel.navigateTo(url) },
+                    onOpenUrl = onNavigateUrl,
                     onDeleteBookmark = { id -> viewModel.removeBookmark(id) },
-                    onCheckForUpdates = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                            ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.POST_NOTIFICATIONS
-                            ) != PackageManager.PERMISSION_GRANTED
-                        ) {
-                            pendingNotificationPurpose = "update"
-                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        }
-                        viewModel.resetUpdateFeedToDefault()
-                    },
+                    onCheckForUpdates = onCheckForUpdates,
                     onOpenUpdateRelease = { update ->
                         viewModel.downloadUpdateApk(update) { showDownloadsSheet = true }
                     },
-                    onDismiss = { showMenuSheet = false }
+                    onDismiss = onDismissMenu
                 )
             }
 
@@ -655,8 +685,8 @@ fun NoorBrowserApp(
             ) {
                 HistoryLayerScreen(
                     history = history,
-                    onBack = { showHistoryLayer = false },
-                    onOpenUrl = { url -> viewModel.navigateTo(url) },
+                    onBack = onDismissHistory,
+                    onOpenUrl = onNavigateUrl,
                     onDeleteItem = { id -> viewModel.removeHistoryItem(id) },
                     onClearAll = { viewModel.clearHistory() }
                 )
