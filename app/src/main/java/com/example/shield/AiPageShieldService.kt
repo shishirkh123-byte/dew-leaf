@@ -1,8 +1,10 @@
 package com.example.shield
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.QuotaExceededException
@@ -46,10 +48,11 @@ sealed interface ShieldInspectionResult {
     ) : ShieldInspectionResult
 
     data class BlockEntirePage(val reason: String) : ShieldInspectionResult
+    data object LocalShieldOnly : ShieldInspectionResult
     data class Error(val message: String) : ShieldInspectionResult
 }
 
-class AiPageShieldService {
+class AiPageShieldService(private val context: Context) {
 
     private val shieldSchema = Schema.obj(
         properties = mapOf(
@@ -146,6 +149,10 @@ class AiPageShieldService {
         domPayloadJson: String,
         viewportSnapshot: Bitmap?
     ): ShieldInspectionResult {
+        if (FirebaseApp.getApps(context).isEmpty() && FirebaseApp.initializeApp(context) == null) {
+            Log.i(TAG, "FirebaseApp is not configured in this build; keeping local shield active.")
+            return ShieldInspectionResult.LocalShieldOnly
+        }
         return try {
             val prompt = content {
                 if (viewportSnapshot != null) {
@@ -197,6 +204,10 @@ class AiPageShieldService {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (e is IllegalStateException && e.message?.contains("FirebaseApp", ignoreCase = true) == true) {
+                Log.i(TAG, "FirebaseApp unavailable; keeping local shield active.")
+                return ShieldInspectionResult.LocalShieldOnly
+            }
             Log.e(TAG, "AI shield inspection failed", e)
             ShieldInspectionResult.Error(e.localizedMessage ?: "AI Shield unavailable")
         }

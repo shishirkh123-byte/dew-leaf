@@ -26,6 +26,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -612,15 +613,19 @@ fun NoorBrowserApp(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 136.dp)
             ) {
-                LiquidGlassCard(
-                    strong = true,
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier.padding(horizontal = 24.dp)
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 24.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(palette.glassSheet)
+                        .border(1.dp, palette.glassBorder, RoundedCornerShape(24.dp))
                 ) {
                     Text(
                         text = overlayToast.orEmpty(),
                         style = MaterialTheme.typography.labelLarge,
                         color = palette.textPrimary,
+                        maxLines = 3,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
                     )
                 }

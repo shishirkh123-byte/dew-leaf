@@ -40,9 +40,13 @@ jobs:
       - name: Prepare environment & signing keystores
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
+          fi
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ] && [ ! -f app/google-services.json ]; then
+            python3 -c "import os, base64; open('app/google-services.json', 'wb').write(base64.b64decode(os.environ['GOOGLE_SERVICES_JSON_BASE64']))"
           fi
           if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
             python3 -c "import base64; open('debug.keystore', 'wb').write(base64.b64decode(open('debug.keystore.base64').read()))" || rm -f debug.keystore

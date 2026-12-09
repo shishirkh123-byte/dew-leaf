@@ -1,7 +1,7 @@
 {
-  "versionCode": 7,
-  "versionName": "1.0.6",
+  "versionCode": 8,
+  "versionName": "1.0.7",
   "apkUrl": "https://github.com/shishirkh123-byte/dew-leaf/releases/latest",
-  "changelog": "Cleaned up Home Quick Access by removing the Downloads shortcut.",
+  "changelog": "Fixed bottom FirebaseApp AI Shield popup notice and improved toast pill readability.",
   "forceUpdate": false
 }

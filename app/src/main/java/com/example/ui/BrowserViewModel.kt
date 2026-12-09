@@ -76,7 +76,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val repository = BrowserRepository(database.browserDao())
     private val preferences = BrowserPreferences(application)
     private val downloader = MultiChunkDownloader(application, repository)
-    private val aiShield = AiPageShieldService()
+    private val aiShield = AiPageShieldService(application)
 
     val settings: StateFlow<BrowserSettings> = preferences.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BrowserSettings())
@@ -543,6 +543,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                                 shieldStatus = "AI Blocked 18+"
                             )
                         }
+                    }
+                    is ShieldInspectionResult.LocalShieldOnly -> {
+                        _aiStatusMessage.value = null
+                        updateTab(tabId) { it.copy(shieldStatus = "Local Shield Active") }
                     }
                     is ShieldInspectionResult.Error -> {
                         Log.e(TAG, "AI shield inspection error: ${result.message}")
