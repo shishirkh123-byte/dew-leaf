@@ -550,8 +550,7 @@ fun NoorBrowserApp(
                             onTestNamazAlert = onTestNamazAlert,
                             onCycleQuote = onCycleQuote,
                             onFocusUrlBar = onFocusUrlBar,
-                            onNavigateUrl = onNavigateUrl,
-                            onOpenDownloads = onOpenDownloads
+                            onNavigateUrl = onNavigateUrl
                         )
                     } else {
                         BrowserWebViewStage(

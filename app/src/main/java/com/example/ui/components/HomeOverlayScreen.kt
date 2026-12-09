@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
@@ -59,7 +58,6 @@ fun HomeOverlayScreen(
     onCycleQuote: () -> Unit,
     onFocusUrlBar: () -> Unit,
     onNavigateUrl: (String) -> Unit,
-    onOpenDownloads: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalNoorGlassPalette.current
@@ -336,14 +334,6 @@ fun HomeOverlayScreen(
                             tint = palette.emerald,
                             onClick = openQuran,
                             testTag = "shortcut_quran",
-                            modifier = Modifier.weight(1f)
-                        )
-                        QuickShortcutItem(
-                            label = "Downloads",
-                            icon = Icons.Filled.Download,
-                            tint = palette.emerald,
-                            onClick = onOpenDownloads,
-                            testTag = "shortcut_downloads",
                             modifier = Modifier.weight(1f)
                         )
                     }

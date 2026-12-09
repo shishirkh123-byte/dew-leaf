@@ -1,7 +1,7 @@
 {
-  "versionCode": 6,
-  "versionName": "1.0.5",
+  "versionCode": 7,
+  "versionName": "1.0.6",
   "apkUrl": "https://github.com/shishirkh123-byte/dew-leaf/releases/latest",
-  "changelog": "In-window 120Hz smooth menu sheets (no dialog stutter) and direct FileProvider tap-to-open downloads.",
+  "changelog": "Cleaned up Home Quick Access by removing the Downloads shortcut.",
   "forceUpdate": false
 }
