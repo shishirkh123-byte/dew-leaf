@@ -1,6 +1,7 @@
 package com.example.download
 
 import android.app.DownloadManager
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.Cookie
 import okhttp3.CookieJar
@@ -135,12 +137,14 @@ class MultiChunkDownloader(
         contentDisposition: String? = null,
         mimeType: String? = null,
         userAgent: String? = null,
-        refererUrl: String? = null
+        refererUrl: String? = null,
+        overrideFilename: String? = null
     ): ActiveDownloadItem {
         val guessedMime = mimeType?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
             ?: guessMimeFromUrl(url)
         val guessedName = sanitizeFilename(
-            URLUtil.guessFileName(url, contentDisposition, guessedMime)
+            overrideFilename?.takeIf { it.isNotBlank() }
+                ?: URLUtil.guessFileName(url, contentDisposition, guessedMime)
         )
         val id = UUID.randomUUID().toString()
         val effectiveUa = userAgent?.takeIf { it.isNotBlank() } ?: defaultBrowserUa
@@ -157,7 +161,7 @@ class MultiChunkDownloader(
         )
 
         _activeDownloads.update { listOf(item) + it }
-        launchDownloadJob(item, effectiveUa, refererUrl)
+        launchDownloadJob(item, effectiveUa, refererUrl, lockFilename = !overrideFilename.isNullOrBlank())
         return item
     }
 
@@ -180,7 +184,7 @@ class MultiChunkDownloader(
                 list.map { if (it.id == id) it.copy(status = DownloadStatus.PROBING, errorMessage = null) else it }
             }
             val meta = requestMetaById[id]
-            launchDownloadJob(item, meta?.first ?: defaultBrowserUa, meta?.second)
+            launchDownloadJob(item, meta?.first ?: defaultBrowserUa, meta?.second, lockFilename = false)
         }
     }
 
@@ -190,12 +194,18 @@ class MultiChunkDownloader(
         requestMetaById.remove(id)
         _activeDownloads.update { list -> list.filterNot { it.id == id } }
         cleanupTempDir(id)
+        cleanupShareDir(id)
         scope.launch {
             repository.deleteDownloadRecord(id)
         }
     }
 
-    private fun launchDownloadJob(item: ActiveDownloadItem, userAgent: String, refererUrl: String?) {
+    private fun launchDownloadJob(
+        item: ActiveDownloadItem,
+        userAgent: String,
+        refererUrl: String?,
+        lockFilename: Boolean
+    ) {
         jobs[item.id]?.cancel()
         val job = scope.launch {
             try {
@@ -203,7 +213,7 @@ class MultiChunkDownloader(
                 val totalBytes = probe?.contentLength ?: -1L
                 val supportsRange = (probe?.acceptRanges == true) && totalBytes >= 256 * 1024L
 
-                val candidateName = probe?.resolvedFilename ?: item.filename
+                val candidateName = if (lockFilename) item.filename else (probe?.resolvedFilename ?: item.filename)
                 val resolvedMime = probe?.resolvedMime
                     ?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
                     ?: if (candidateName.endsWith(".apk", ignoreCase = true)) {
@@ -438,7 +448,7 @@ class MultiChunkDownloader(
         }
 
         val partFiles = (0 until chunkCount).map { File(chunkDir, "part_$it.tmp") }
-        val mergedUri = savePartsToDownloads(item.filename, item.mimeType, partFiles)
+        val mergedUri = savePartsToDownloads(item.id, item.filename, item.mimeType, partFiles)
         cleanupTempDir(item.id)
         mergedUri
     }
@@ -539,7 +549,7 @@ class MultiChunkDownloader(
                 speedBytesPerSec = 0L
             )
         }
-        val savedUri = savePartsToDownloads(resolvedFilename, resolvedMime, listOf(singleFile))
+        val savedUri = savePartsToDownloads(item.id, resolvedFilename, resolvedMime, listOf(singleFile))
         cleanupTempDir(item.id)
         savedUri
     }
@@ -600,83 +610,119 @@ class MultiChunkDownloader(
         }
     }
 
-    private fun savePartsToDownloads(filename: String, mimeType: String, parts: List<File>): Uri {
-        val effectiveMime = if (filename.endsWith(".apk", ignoreCase = true)) {
+    private fun savePartsToDownloads(
+        downloadId: String,
+        filename: String,
+        mimeType: String,
+        parts: List<File>
+    ): Uri {
+        val safeName = sanitizeFilename(filename)
+        val effectiveMime = if (safeName.endsWith(".apk", ignoreCase = true)) {
             "application/vnd.android.package-archive"
         } else {
             mimeType
         }
         val buffer = ByteArray(64 * 1024)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, filename)
-                put(MediaStore.Downloads.MIME_TYPE, effectiveMime)
-                put(MediaStore.Downloads.IS_PENDING, 1)
-            }
-            val resolver = context.contentResolver
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw IllegalStateException("Unable to create MediaStore download entry")
-            resolver.openOutputStream(uri)?.use { out ->
-                parts.forEach { part ->
-                    FileInputStream(part).use { input ->
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            out.write(buffer, 0, read)
-                        }
+        val appDownloadsRoot = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+        val itemShareDir = File(appDownloadsRoot, downloadId).apply { mkdirs() }
+        val shareFile = File(itemShareDir, safeName)
+
+        FileOutputStream(shareFile).use { out ->
+            parts.forEach { part ->
+                FileInputStream(part).use { input ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        out.write(buffer, 0, read)
                     }
                 }
             }
-            values.clear()
-            values.put(MediaStore.Downloads.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            return uri
-        } else {
-            val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
-            dir.mkdirs()
-            val outFile = File(dir, filename)
-            FileOutputStream(outFile).use { out ->
-                parts.forEach { part ->
-                    FileInputStream(part).use { input ->
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            out.write(buffer, 0, read)
-                        }
-                    }
-                }
-            }
-            return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
         }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                    put(MediaStore.Downloads.MIME_TYPE, effectiveMime)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val publicUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                if (publicUri != null) {
+                    resolver.openOutputStream(publicUri)?.use { out ->
+                        FileInputStream(shareFile).use { input ->
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                out.write(buffer, 0, read)
+                            }
+                        }
+                    }
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(publicUri, values, null, null)
+                }
+            }
+        }
+
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", shareFile)
     }
 
-    fun openDownloadedFile(item: ActiveDownloadItem): Boolean {
+    suspend fun openDownloadedFileAsync(item: ActiveDownloadItem): Boolean {
         val uriString = item.localUri ?: return false
-        val effectiveMime = if (item.filename.endsWith(".apk", ignoreCase = true)) {
+        val safeName = sanitizeFilename(item.filename)
+        val effectiveMime = if (safeName.endsWith(".apk", ignoreCase = true)) {
             "application/vnd.android.package-archive"
         } else {
             item.mimeType
         }
-        val openedDirect = try {
-            val uri = Uri.parse(uriString)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, effectiveMime)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-            true
-        } catch (_: Exception) {
-            false
-        }
-        if (openedDirect) return true
 
-        return runCatching {
-            val downloadsIntent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val resolvedOpenUri = withContext(Dispatchers.IO) {
+            val rawUri = Uri.parse(uriString)
+            val appDownloadsRoot = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+            val directFile = File(File(appDownloadsRoot, item.id), safeName)
+            if (directFile.exists() && directFile.length() > 0L) {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", directFile)
+            } else if (rawUri.authority == "${context.packageName}.fileprovider") {
+                rawUri
+            } else {
+                // Convert any MediaStore/DownloadManager URI into an app FileProvider URI so ACTION_VIEW + grant works directly
+                runCatching {
+                    val cacheDir = File(context.cacheDir, "open_cache").apply { mkdirs() }
+                    val cachedFile = File(cacheDir, safeName)
+                    context.contentResolver.openInputStream(rawUri)?.use { input ->
+                        FileOutputStream(cachedFile).use { output ->
+                            input.copyTo(output, bufferSize = 64 * 1024)
+                        }
+                    }
+                    if (cachedFile.exists() && cachedFile.length() > 0L) {
+                        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cachedFile)
+                    } else rawUri
+                }.getOrDefault(rawUri)
             }
-            context.startActivity(downloadsIntent)
-            true
-        }.getOrDefault(false)
+        }
+
+        return withContext(Dispatchers.Main) {
+            val openedDirect = runCatching {
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(resolvedOpenUri, effectiveMime)
+                    clipData = ClipData.newRawUri("", resolvedOpenUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+
+            if (openedDirect) return@withContext true
+
+            runCatching {
+                val downloadsIntent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(downloadsIntent)
+                true
+            }.getOrDefault(false)
+        }
     }
 
     private fun updateItem(id: String, transform: (ActiveDownloadItem) -> ActiveDownloadItem) {
@@ -687,6 +733,11 @@ class MultiChunkDownloader(
 
     private fun cleanupTempDir(id: String) {
         File(context.cacheDir, "dl_$id").deleteRecursively()
+    }
+
+    private fun cleanupShareDir(id: String) {
+        val appDownloadsRoot = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+        File(appDownloadsRoot, id).deleteRecursively()
     }
 
     private fun guessMimeFromUrl(url: String): String {

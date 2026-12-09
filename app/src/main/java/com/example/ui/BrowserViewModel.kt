@@ -610,9 +610,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun removeDownload(id: String) = downloader.removeDownload(id)
 
     fun openDownloadedFile(item: ActiveDownloadItem) {
-        val opened = downloader.openDownloadedFile(item)
-        if (!opened) {
-            showToast("Saved in device Downloads/${item.filename}")
+        viewModelScope.launch {
+            val opened = downloader.openDownloadedFileAsync(item)
+            if (!opened) {
+                showToast("Saved in device Downloads/${item.filename}")
+            }
         }
     }
 
@@ -750,7 +752,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 val started = downloader.startDownload(
                     url = directApkUrl,
                     contentDisposition = "attachment; filename=\"DewLeaf-v${update.versionName}.apk\"",
-                    mimeType = "application/vnd.android.package-archive"
+                    mimeType = "application/vnd.android.package-archive",
+                    overrideFilename = "DewLeaf-v${update.versionName}.apk"
                 )
                 if (!update.forceUpdate) {
                     _availableUpdate.value = null
@@ -768,7 +771,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 val finished = finishedList.firstOrNull { it.id == started.id }
                 if (finished != null && finished.status == DownloadStatus.COMPLETED) {
                     _updateCheckStatus.value = "DewLeaf v${update.versionName} ready — tap Install"
-                    val opened = downloader.openDownloadedFile(finished)
+                    val opened = downloader.openDownloadedFileAsync(finished)
                     if (!opened) {
                         showToast("Saved to Downloads — tap ${finished.filename} to install")
                     }

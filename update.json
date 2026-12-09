@@ -1,7 +1,7 @@
 {
-  "versionCode": 5,
-  "versionName": "1.0.4",
+  "versionCode": 6,
+  "versionName": "1.0.5",
   "apkUrl": "https://github.com/shishirkh123-byte/dew-leaf/releases/latest",
-  "changelog": "Zero-lag 120Hz menu & sheet transitions, cached glass shaders, and smoother UI responsiveness.",
+  "changelog": "In-window 120Hz smooth menu sheets (no dialog stutter) and direct FileProvider tap-to-open downloads.",
   "forceUpdate": false
 }

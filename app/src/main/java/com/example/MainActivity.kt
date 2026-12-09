@@ -414,6 +414,15 @@ fun NoorBrowserApp(
         val showNatureBackdrop = isHome || activeTab.isBlockedPage
         val isFullscreenVideo = fullscreenVideoView != null
         val anyOverlayOpen = showMenuSheet || showTabsSheet || showDownloadsSheet || showHistoryLayer || availableUpdate != null
+        var sceneAnimationAllowed by remember { mutableStateOf(true) }
+        LaunchedEffect(anyOverlayOpen) {
+            if (anyOverlayOpen) {
+                sceneAnimationAllowed = false
+            } else {
+                delay(190)
+                sceneAnimationAllowed = true
+            }
+        }
         val view = LocalView.current
         LaunchedEffect(isFullscreenVideo, showNatureBackdrop, settings.isNightScene) {
             val activity = view.context as? Activity
@@ -503,7 +512,7 @@ fun NoorBrowserApp(
             if (showNatureBackdrop) {
                 AnimatedNatureScene(
                     isNight = settings.isNightScene,
-                    animate = !anyOverlayOpen,
+                    animate = sceneAnimationAllowed,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -618,64 +627,61 @@ fun NoorBrowserApp(
                 }
             }
 
-            // 5. Bottom Sheets
-            if (showDownloadsSheet) {
-                DownloadsBottomSheet(
-                    downloads = downloads,
-                    onStartDirectDownload = { url -> viewModel.startFastDownload(url) },
-                    onPause = { viewModel.pauseDownload(it) },
-                    onResume = { viewModel.resumeDownload(it) },
-                    onRemove = { viewModel.removeDownload(it) },
-                    onOpenFile = { viewModel.openDownloadedFile(it) },
-                    onDismiss = onDismissDownloads
-                )
-            }
+            // 5. In-Window 120Hz Glass Bottom Sheets
+            DownloadsBottomSheet(
+                visible = showDownloadsSheet,
+                downloads = downloads,
+                onStartDirectDownload = { url -> viewModel.startFastDownload(url) },
+                onPause = { viewModel.pauseDownload(it) },
+                onResume = { viewModel.resumeDownload(it) },
+                onRemove = { viewModel.removeDownload(it) },
+                onOpenFile = { viewModel.openDownloadedFile(it) },
+                onDismiss = onDismissDownloads
+            )
 
-            if (showTabsSheet) {
-                TabsBottomSheet(
-                    tabs = tabs,
-                    activeTabId = activeTabId,
-                    onSelectTab = {
-                        viewModel.switchToTab(it)
-                        showTabsSheet = false
-                    },
-                    onCloseTab = { viewModel.closeTab(it) },
-                    onNewTab = { incognito ->
-                        viewModel.createNewTab(incognito = incognito)
-                        showTabsSheet = false
-                    },
-                    onDismiss = onDismissTabs
-                )
-            }
+            TabsBottomSheet(
+                visible = showTabsSheet,
+                tabs = tabs,
+                activeTabId = activeTabId,
+                onSelectTab = {
+                    viewModel.switchToTab(it)
+                    showTabsSheet = false
+                },
+                onCloseTab = { viewModel.closeTab(it) },
+                onNewTab = { incognito ->
+                    viewModel.createNewTab(incognito = incognito)
+                    showTabsSheet = false
+                },
+                onDismiss = onDismissTabs
+            )
 
-            if (showMenuSheet) {
-                BrowserMenuSheet(
-                    settings = settings,
-                    isIncognito = activeTab.isIncognito,
-                    isDesktopSite = isDesktopSite,
-                    isCheckingUpdate = isCheckingUpdate,
-                    updateCheckStatus = updateCheckStatus,
-                    availableUpdate = availableUpdate,
-                    historyCount = history.size,
-                    bookmarks = bookmarks,
-                    onToggleIncognito = { viewModel.toggleIncognitoOnNewOrCurrentTab() },
-                    onToggleDesktopSite = { viewModel.toggleDesktopSite() },
-                    onToggleDayNight = onToggleDayNight,
-                    onToggleAiShield = { viewModel.toggleAiShield() },
-                    onToggleAdBlock = { viewModel.toggleAdBlock() },
-                    onToggleNamazNotifs = { viewModel.toggleNamazNotifications() },
-                    onOpenFindInPage = onCloseFindBar,
-                    onOpenHistoryLayer = onOpenHistory,
-                    onSelectCity = { viewModel.selectNamazCity(it) },
-                    onOpenUrl = onNavigateUrl,
-                    onDeleteBookmark = { id -> viewModel.removeBookmark(id) },
-                    onCheckForUpdates = onCheckForUpdates,
-                    onOpenUpdateRelease = { update ->
-                        viewModel.downloadUpdateApk(update) { showDownloadsSheet = true }
-                    },
-                    onDismiss = onDismissMenu
-                )
-            }
+            BrowserMenuSheet(
+                visible = showMenuSheet,
+                settings = settings,
+                isIncognito = activeTab.isIncognito,
+                isDesktopSite = isDesktopSite,
+                isCheckingUpdate = isCheckingUpdate,
+                updateCheckStatus = updateCheckStatus,
+                availableUpdate = availableUpdate,
+                historyCount = history.size,
+                bookmarks = bookmarks,
+                onToggleIncognito = { viewModel.toggleIncognitoOnNewOrCurrentTab() },
+                onToggleDesktopSite = { viewModel.toggleDesktopSite() },
+                onToggleDayNight = onToggleDayNight,
+                onToggleAiShield = { viewModel.toggleAiShield() },
+                onToggleAdBlock = { viewModel.toggleAdBlock() },
+                onToggleNamazNotifs = { viewModel.toggleNamazNotifications() },
+                onOpenFindInPage = onCloseFindBar,
+                onOpenHistoryLayer = onOpenHistory,
+                onSelectCity = { viewModel.selectNamazCity(it) },
+                onOpenUrl = onNavigateUrl,
+                onDeleteBookmark = { id -> viewModel.removeBookmark(id) },
+                onCheckForUpdates = onCheckForUpdates,
+                onOpenUpdateRelease = { update ->
+                    viewModel.downloadUpdateApk(update) { showDownloadsSheet = true }
+                },
+                onDismiss = onDismissMenu
+            )
 
             // 5a. Dedicated Chrome-Style History Layer
             AnimatedVisibility(

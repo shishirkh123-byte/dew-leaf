@@ -81,58 +81,60 @@ fun NoorBrowserTheme(
     isIncognito: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val palette = when {
-        isIncognito -> NoorGlassPalette(
-            isNight = true,
-            isIncognito = true,
-            baseBackground = Color(0xFF0A0614),
-            glassCard = IncognitoGlassCard,
-            glassCardBottom = IncognitoGlassCardBottom,
-            glassCardStrong = IncognitoGlassStrong,
-            glassSheet = Color(0xF2150D24),
-            glassBorder = IncognitoGlassBorder,
-            glassSpecular = Color(0x66E9D5FF),
-            textPrimary = NightTextPrimary,
-            textSecondary = NightTextSecondary,
-            textMuted = Color(0xFFD8B4FE),
-            accent = IncognitoViolet,
-            emerald = EmeraldSoft,
-            amber = AmberSun
-        )
-        isNight -> NoorGlassPalette(
-            isNight = true,
-            isIncognito = false,
-            baseBackground = NightBase,
-            glassCard = NightGlassCard,
-            glassCardBottom = NightGlassCardBottom,
-            glassCardStrong = NightGlassStrong,
-            glassSheet = NightGlassSheet,
-            glassBorder = NightGlassBorder,
-            glassSpecular = NightGlassSpecular,
-            textPrimary = NightTextPrimary,
-            textSecondary = NightTextSecondary,
-            textMuted = NightTextMuted,
-            accent = SkyAccent,
-            emerald = EmeraldSoft,
-            amber = AmberSun
-        )
-        else -> NoorGlassPalette(
-            isNight = false,
-            isIncognito = false,
-            baseBackground = DayBase,
-            glassCard = DayGlassCard,
-            glassCardBottom = DayGlassCardBottom,
-            glassCardStrong = DayGlassStrong,
-            glassSheet = DayGlassSheet,
-            glassBorder = DayGlassBorder,
-            glassSpecular = DayGlassSpecular,
-            textPrimary = DayTextPrimary,
-            textSecondary = DayTextSecondary,
-            textMuted = DayTextMuted,
-            accent = SkyAccentDay,
-            emerald = EmeraldDay,
-            amber = AmberDay
-        )
+    val palette = androidx.compose.runtime.remember(isNight, isIncognito) {
+        when {
+            isIncognito -> NoorGlassPalette(
+                isNight = true,
+                isIncognito = true,
+                baseBackground = Color(0xFF0A0614),
+                glassCard = IncognitoGlassCard,
+                glassCardBottom = IncognitoGlassCardBottom,
+                glassCardStrong = IncognitoGlassStrong,
+                glassSheet = Color(0xF2150D24),
+                glassBorder = IncognitoGlassBorder,
+                glassSpecular = Color(0x66E9D5FF),
+                textPrimary = NightTextPrimary,
+                textSecondary = NightTextSecondary,
+                textMuted = Color(0xFFD8B4FE),
+                accent = IncognitoViolet,
+                emerald = EmeraldSoft,
+                amber = AmberSun
+            )
+            isNight -> NoorGlassPalette(
+                isNight = true,
+                isIncognito = false,
+                baseBackground = NightBase,
+                glassCard = NightGlassCard,
+                glassCardBottom = NightGlassCardBottom,
+                glassCardStrong = NightGlassStrong,
+                glassSheet = NightGlassSheet,
+                glassBorder = NightGlassBorder,
+                glassSpecular = NightGlassSpecular,
+                textPrimary = NightTextPrimary,
+                textSecondary = NightTextSecondary,
+                textMuted = NightTextMuted,
+                accent = SkyAccent,
+                emerald = EmeraldSoft,
+                amber = AmberSun
+            )
+            else -> NoorGlassPalette(
+                isNight = false,
+                isIncognito = false,
+                baseBackground = DayBase,
+                glassCard = DayGlassCard,
+                glassCardBottom = DayGlassCardBottom,
+                glassCardStrong = DayGlassStrong,
+                glassSheet = DayGlassSheet,
+                glassBorder = DayGlassBorder,
+                glassSpecular = DayGlassSpecular,
+                textPrimary = DayTextPrimary,
+                textSecondary = DayTextSecondary,
+                textMuted = DayTextMuted,
+                accent = SkyAccentDay,
+                emerald = EmeraldDay,
+                amber = AmberDay
+            )
+        }
     }
 
     val colorScheme = if (isNight || isIncognito) NoorDarkColorScheme else NoorDaySmokedColorScheme

@@ -2,12 +2,25 @@ package com.example.ui.components
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,11 +28,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -54,21 +70,19 @@ import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,6 +92,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -110,9 +125,95 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val SheetTopShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+
+@Composable
+private fun FastGlassBottomSheet(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val palette = LocalNoorGlassPalette.current
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(animationSpec = tween(durationMillis = 170)),
+        exit = fadeOut(animationSpec = tween(durationMillis = 150))
+    ) {
+        var dragOffsetPx by remember(visible) { mutableFloatStateOf(0f) }
+        val scrimInteraction = remember { MutableInteractionSource() }
+        val sheetInteraction = remember { MutableInteractionSource() }
+        val dragState = rememberDraggableState { delta ->
+            dragOffsetPx = (dragOffsetPx + delta).coerceAtLeast(0f)
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.50f))
+                    .clickable(
+                        interactionSource = scrimInteraction,
+                        indication = null,
+                        onClick = onDismiss
+                    )
+            )
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .heightIn(max = 680.dp)
+                    .animateEnterExit(
+                        enter = slideInVertically(
+                            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+                        ) { it },
+                        exit = slideOutVertically(
+                            animationSpec = tween(durationMillis = 160, easing = FastOutLinearInEasing)
+                        ) { it }
+                    )
+                    .graphicsLayer { translationY = dragOffsetPx }
+                    .clip(SheetTopShape)
+                    .background(palette.glassSheet.copy(alpha = 0.96f))
+                    .border(1.dp, palette.glassBorder, SheetTopShape)
+                    .clickable(
+                        interactionSource = sheetInteraction,
+                        indication = null,
+                        onClick = {}
+                    )
+                    .navigationBarsPadding()
+                    .imePadding()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .draggable(
+                            orientation = Orientation.Vertical,
+                            state = dragState,
+                            onDragStopped = {
+                                if (dragOffsetPx > 110f) onDismiss() else dragOffsetPx = 0f
+                            }
+                        )
+                        .padding(top = 10.dp, bottom = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(40.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(palette.textMuted.copy(alpha = 0.45f))
+                    )
+                }
+                content()
+            }
+        }
+    }
+}
+
 @Composable
 fun DownloadsBottomSheet(
+    visible: Boolean,
     downloads: List<ActiveDownloadItem>,
     onStartDirectDownload: (String) -> Unit,
     onPause: (String) -> Unit,
@@ -122,14 +223,11 @@ fun DownloadsBottomSheet(
     onDismiss: () -> Unit
 ) {
     val palette = LocalNoorGlassPalette.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var directUrl by remember { mutableStateOf("") }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = palette.glassSheet,
-        contentColor = palette.textPrimary
+    FastGlassBottomSheet(
+        visible = visible,
+        onDismiss = onDismiss
     ) {
         Column(
             modifier = Modifier
@@ -375,9 +473,9 @@ private fun DownloadProgressCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TabsBottomSheet(
+    visible: Boolean,
     tabs: List<BrowserTab>,
     activeTabId: String,
     onSelectTab: (String) -> Unit,
@@ -386,13 +484,10 @@ fun TabsBottomSheet(
     onDismiss: () -> Unit
 ) {
     val palette = LocalNoorGlassPalette.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = palette.glassSheet,
-        contentColor = palette.textPrimary
+    FastGlassBottomSheet(
+        visible = visible,
+        onDismiss = onDismiss
     ) {
         Column(
             modifier = Modifier
@@ -509,9 +604,9 @@ fun TabsBottomSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BrowserMenuSheet(
+    visible: Boolean,
     settings: BrowserSettings,
     isIncognito: Boolean,
     isDesktopSite: Boolean,
@@ -539,12 +634,13 @@ fun BrowserMenuSheet(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var notificationsAllowed by remember { mutableStateOf(true) }
 
-    LaunchedEffect(context) {
-        notificationsAllowed = withContext(Dispatchers.IO) {
-            AppUpdateManager.areNotificationsEnabled(context)
+    LaunchedEffect(context, visible) {
+        if (visible) {
+            notificationsAllowed = withContext(Dispatchers.IO) {
+                AppUpdateManager.areNotificationsEnabled(context)
+            }
         }
     }
 
@@ -562,11 +658,9 @@ fun BrowserMenuSheet(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = palette.glassSheet,
-        contentColor = palette.textPrimary
+    FastGlassBottomSheet(
+        visible = visible,
+        onDismiss = onDismiss
     ) {
         LazyColumn(
             modifier = Modifier
