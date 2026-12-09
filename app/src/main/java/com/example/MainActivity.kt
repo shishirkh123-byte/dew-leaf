@@ -42,6 +42,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import coil.compose.AsyncImage
+import com.example.security.GoogleAccountState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.WbSunny
@@ -194,6 +196,7 @@ fun NoorBrowserApp(
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
     val updateCheckStatus by viewModel.updateCheckStatus.collectAsStateWithLifecycle()
     val shouldPromptNotificationPermission by viewModel.shouldPromptNotificationPermission.collectAsStateWithLifecycle()
+    val googleAccount by viewModel.googleAccount.collectAsStateWithLifecycle()
 
     val activeTab = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
     val isHome = activeTab.url.isBlank() && !activeTab.isBlockedPage
@@ -279,6 +282,9 @@ fun NoorBrowserApp(
                     pendingFileChooserCallback = null
                     filePathCallback.onReceiveValue(null)
                 }
+            },
+            onGoogleCookiesUpdated = {
+                viewModel.refreshGoogleSession()
             },
             onRendererCrashed = { crashedTabId ->
                 viewModel.recoverFromRendererCrash(crashedTabId)
@@ -390,7 +396,8 @@ fun NoorBrowserApp(
         }
     }
 
-    BackHandler(enabled = fullscreenVideoView != null || showHistoryLayer || !isHome || showDownloadsSheet || showTabsSheet || showMenuSheet || showFindBar) {
+    val hasPopupOpen = webViewPoolHolder.activePopupWebView != null
+    BackHandler(enabled = fullscreenVideoView != null || hasPopupOpen || showHistoryLayer || !isHome || showDownloadsSheet || showTabsSheet || showMenuSheet || showFindBar) {
         when {
             fullscreenVideoView != null -> {
                 val cb = fullscreenVideoCallback
@@ -398,6 +405,7 @@ fun NoorBrowserApp(
                 fullscreenVideoCallback = null
                 cb?.onCustomViewHidden()
             }
+            hasPopupOpen -> webViewPoolHolder.closePopupWindow()
             showHistoryLayer -> showHistoryLayer = false
             showDownloadsSheet -> showDownloadsSheet = false
             showTabsSheet -> showTabsSheet = false
@@ -525,10 +533,14 @@ fun NoorBrowserApp(
                 if (showNatureBackdrop) {
                     Box(modifier = Modifier.statusBarsPadding()) {
                         if (isHome) {
+                            val hostActivity = context as? Activity
                             TopBrowserHeader(
                                 isIncognito = activeTab.isIncognito,
                                 isNight = settings.isNightScene,
+                                googleAccount = googleAccount,
                                 onHomeClick = onGoHome,
+                                onGoogleSignIn = { viewModel.signInWithGoogle(hostActivity) },
+                                onOpenAccountMenu = onOpenMenu,
                                 onToggleDayNight = onToggleDayNight
                             )
                         }
@@ -669,6 +681,9 @@ fun NoorBrowserApp(
                 availableUpdate = availableUpdate,
                 historyCount = history.size,
                 bookmarks = bookmarks,
+                googleAccount = googleAccount,
+                onGoogleSignIn = { viewModel.signInWithGoogle(context as? Activity) },
+                onGoogleSignOut = { viewModel.signOutGoogle() },
                 onToggleIncognito = { viewModel.toggleIncognitoOnNewOrCurrentTab() },
                 onToggleDesktopSite = { viewModel.toggleDesktopSite() },
                 onToggleDayNight = onToggleDayNight,
@@ -785,10 +800,14 @@ fun NoorBrowserApp(
 private fun TopBrowserHeader(
     isIncognito: Boolean,
     isNight: Boolean,
+    googleAccount: GoogleAccountState,
     onHomeClick: () -> Unit,
+    onGoogleSignIn: () -> Unit,
+    onOpenAccountMenu: () -> Unit,
     onToggleDayNight: () -> Unit
 ) {
     val palette = LocalNoorGlassPalette.current
+    val isGoogleActive = googleAccount.isSignedIn || googleAccount.isWebSessionSignedIn
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -826,20 +845,93 @@ private fun TopBrowserHeader(
             }
         }
 
-        LiquidGlassCard(shape = CircleShape, strong = true) {
-            IconButton(
-                onClick = onToggleDayNight,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(40.dp)
-                    .testTag("toggle_day_night_button")
-            ) {
-                Icon(
-                    imageVector = if (isNight) Icons.Filled.WbSunny else Icons.Filled.NightsStay,
-                    contentDescription = if (isNight) "Switch to Golden Dawn" else "Switch to Starlit Night",
-                    tint = if (isNight) palette.amber else palette.accent,
-                    modifier = Modifier.size(18.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SpringGlassBox(
+                onClick = if (isGoogleActive) onOpenAccountMenu else onGoogleSignIn,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.testTag(
+                    if (isGoogleActive) "header_google_account_button" else "header_google_signin_button"
                 )
+            ) {
+                LiquidGlassCard(shape = RoundedCornerShape(50), strong = true) {
+                    Row(
+                        modifier = Modifier.padding(
+                            start = 6.dp,
+                            end = if (isGoogleActive) 6.dp else 12.dp,
+                            top = 5.dp,
+                            bottom = 5.dp
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (!googleAccount.photoUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = googleAccount.photoUrl,
+                                contentDescription = "Google Account",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .border(1.5.dp, palette.emerald, CircleShape)
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isGoogleActive) palette.emerald.copy(alpha = 0.24f)
+                                        else palette.accent.copy(alpha = 0.2f)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isGoogleActive) palette.emerald else palette.accent,
+                                        CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (googleAccount.isSignedIn && googleAccount.displayName.isNotBlank()) {
+                                        googleAccount.displayName.first().uppercase()
+                                    } else {
+                                        "G"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isGoogleActive) palette.emerald else palette.accent
+                                )
+                            }
+                        }
+                        if (!isGoogleActive) {
+                            Text(
+                                text = "Sign in",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary
+                            )
+                        }
+                    }
+                }
+            }
+
+            LiquidGlassCard(shape = CircleShape, strong = true) {
+                IconButton(
+                    onClick = onToggleDayNight,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(40.dp)
+                        .testTag("toggle_day_night_button")
+                ) {
+                    Icon(
+                        imageVector = if (isNight) Icons.Filled.WbSunny else Icons.Filled.NightsStay,
+                        contentDescription = if (isNight) "Switch to Golden Dawn" else "Switch to Starlit Night",
+                        tint = if (isNight) palette.amber else palette.accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
     }

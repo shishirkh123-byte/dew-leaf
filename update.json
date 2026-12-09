@@ -1,7 +1,7 @@
 {
-  "versionCode": 8,
-  "versionName": "1.0.7",
+  "versionCode": 9,
+  "versionName": "1.0.8",
   "apkUrl": "https://github.com/shishirkh123-byte/dew-leaf/releases/latest",
-  "changelog": "Fixed bottom FirebaseApp AI Shield popup notice and improved toast pill readability.",
+  "changelog": "Added Chrome-style Sign in with Google account card and fixed website Google Sign-In popups.",
   "forceUpdate": false
 }

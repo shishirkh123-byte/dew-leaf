@@ -30,22 +30,28 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.ProgressBar
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -55,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +70,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
@@ -75,6 +83,16 @@ private const val DESKTOP_USER_AGENT =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 private const val MAX_RESIDENT_WEBVIEWS = 6
+
+fun sanitizeChromeUserAgent(rawUa: String): String {
+    if (rawUa.isBlank()) return rawUa
+    return rawUa
+        .replace("; wv)", ")")
+        .replace("; wv;", ";")
+        .replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
+        .replace("  ", " ")
+        .trim()
+}
 
 class WebViewHostCallbacks(
     var adBlockEnabled: Boolean = true,
@@ -90,18 +108,38 @@ class WebViewHostCallbacks(
     var onOpenFileChooser: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Unit = { cb, _ ->
         cb.onReceiveValue(null)
     },
+    var onGoogleCookiesUpdated: () -> Unit = {},
     var onRendererCrashed: (String) -> Unit = {}
 )
 
 class PooledWebViewHolder(
-    val defaultUserAgent: String
+    rawDefaultUserAgent: String
 ) {
+    val defaultUserAgent: String = sanitizeChromeUserAgent(rawDefaultUserAgent)
     val pool = mutableMapOf<String, WebView>()
     val requestedUrlByTab = mutableMapOf<String, String>()
+    var activePopupTabId by mutableStateOf<String?>(null)
+        private set
+    var activePopupWebView by mutableStateOf<WebView?>(null)
+        private set
+    var activePopupTitle by mutableStateOf("Sign in with Google")
+        private set
     private val lruOrder = ArrayDeque<String>()
     private val savedTabStates = mutableMapOf<String, Bundle>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var standbyWebView: WebView? = null
+
+    fun closePopupWindow() {
+        val popup = activePopupWebView
+        activePopupWebView = null
+        activePopupTabId = null
+        activePopupTitle = "Sign in with Google"
+        if (popup != null) {
+            (popup.parent as? ViewGroup)?.removeView(popup)
+            popup.stopLoading()
+            popup.destroy()
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     fun prewarmStandby(context: Context) {
@@ -199,6 +237,9 @@ class PooledWebViewHolder(
     }
 
     fun disposeTab(tabId: String) {
+        if (activePopupTabId == tabId) {
+            closePopupWindow()
+        }
         requestedUrlByTab.remove(tabId)
         savedTabStates.remove(tabId)
         lruOrder.remove(tabId)
@@ -210,6 +251,7 @@ class PooledWebViewHolder(
     }
 
     fun disposeAll() {
+        closePopupWindow()
         mainHandler.removeCallbacksAndMessages(null)
         requestedUrlByTab.clear()
         savedTabStates.clear()
@@ -256,7 +298,7 @@ class PooledWebViewHolder(
                 displayZoomControls = false
                 setSupportZoom(true)
                 setSupportMultipleWindows(true)
-                javaScriptCanOpenWindowsAutomatically = false
+                javaScriptCanOpenWindowsAutomatically = true
                 mediaPlaybackRequiresUserGesture = false
                 allowContentAccess = true
                 allowFileAccess = false
@@ -264,9 +306,7 @@ class PooledWebViewHolder(
                 textZoom = 100
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 cacheMode = WebSettings.LOAD_DEFAULT
-                if (isDesktopSite) {
-                    userAgentString = DESKTOP_USER_AGENT
-                }
+                userAgentString = if (isDesktopSite) DESKTOP_USER_AGENT else defaultUserAgent
             }
         }
     }
@@ -378,27 +418,82 @@ class PooledWebViewHolder(
             ): Boolean {
                 val hitTest = view?.hitTestResult
                 val targetUrl = hitTest?.extra
-                if (!targetUrl.isNullOrBlank() && isUserGesture) {
+                if (!isDialog && !targetUrl.isNullOrBlank() && isUserGesture) {
                     if (!ContentShieldEngine.isStrictlyAdultUrl(targetUrl)) {
                         callbacks.onOpenInNewTab(targetUrl)
                     }
                     return false
                 }
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                val tempWebView = WebView(webView.context)
-                tempWebView.webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(v: WebView?, request: WebResourceRequest?): Boolean {
-                        val url = request?.url?.toString().orEmpty()
-                        if (url.isNotBlank() && !ContentShieldEngine.isStrictlyAdultUrl(url)) {
-                            callbacks.onOpenInNewTab(url)
+                closePopupWindow()
+                val popupWebView = createRawWebView(webView.context.applicationContext, isDesktopSite).apply {
+                    CookieManager.getInstance().setAcceptCookie(!tab.isIncognito)
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, !tab.isIncognito)
+                    settings.domStorageEnabled = !tab.isIncognito
+                    settings.databaseEnabled = !tab.isIncognito
+                    settings.userAgentString = if (isDesktopSite) DESKTOP_USER_AGENT else defaultUserAgent
+
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onReceivedTitle(v: WebView?, title: String?) {
+                            if (!title.isNullOrBlank()) {
+                                activePopupTitle = title
+                            }
                         }
-                        tempWebView.destroy()
-                        return true
+
+                        override fun onCloseWindow(window: WebView?) {
+                            CookieManager.getInstance().flush()
+                            callbacks.onGoogleCookiesUpdated()
+                            closePopupWindow()
+                        }
+                    }
+
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            v: WebView?,
+                            request: WebResourceRequest?
+                        ): Boolean {
+                            val popupTarget = request?.url?.toString().orEmpty()
+                            if (popupTarget.isBlank()) return false
+                            if (popupTarget.startsWith("http://") || popupTarget.startsWith("https://")) {
+                                return ContentShieldEngine.isStrictlyAdultUrl(popupTarget)
+                            }
+                            return try {
+                                val intent = if (popupTarget.startsWith("intent://")) {
+                                    Intent.parseUri(popupTarget, Intent.URI_INTENT_SCHEME)
+                                } else {
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(popupTarget))
+                                }
+                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                webView.context.startActivity(intent)
+                                true
+                            } catch (_: Exception) {
+                                true
+                            }
+                        }
+
+                        override fun onPageFinished(v: WebView?, url: String?) {
+                            super.onPageFinished(v, url)
+                            CookieManager.getInstance().flush()
+                            val host = Uri.parse(url.orEmpty()).host.orEmpty()
+                            if (host.isNotBlank()) {
+                                activePopupTitle = host
+                            }
+                            if (url.orEmpty().contains("google.com", ignoreCase = true)) {
+                                callbacks.onGoogleCookiesUpdated()
+                            }
+                        }
                     }
                 }
-                transport.webView = tempWebView
+                activePopupTabId = tab.id
+                activePopupWebView = popupWebView
+                activePopupTitle = "Sign in"
+                transport.webView = popupWebView
                 resultMsg.sendToTarget()
                 return true
+            }
+
+            override fun onCloseWindow(window: WebView?) {
+                closePopupWindow()
             }
         }
 
@@ -462,6 +557,10 @@ class PooledWebViewHolder(
                 if (safeUrl.isBlank() || safeUrl == "about:blank") return
 
                 requestedUrlByTab[tab.id] = safeUrl
+                CookieManager.getInstance().flush()
+                if (safeUrl.contains("google.com", ignoreCase = true)) {
+                    callbacks.onGoogleCookiesUpdated()
+                }
 
                 if (callbacks.adBlockEnabled) {
                     view?.evaluateJavascript(ContentShieldEngine.AD_COLLAPSE_CSS_JS, null)
@@ -559,6 +658,83 @@ fun BrowserWebViewStage(
                         .height(2.5.dp)
                         .align(Alignment.TopCenter)
                 )
+            }
+
+            val popupWv = poolHolder.activePopupWebView
+            if (popupWv != null && poolHolder.activePopupTabId == activeTab.id) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xA6030712))
+                        .padding(horizontal = 10.dp, vertical = 12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(palette.glassSheet)
+                            .border(1.dp, palette.glassBorder, RoundedCornerShape(22.dp))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = null,
+                                    tint = palette.emerald,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = poolHolder.activePopupTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { poolHolder.closePopupWindow() },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.textPrimary.copy(alpha = 0.08f))
+                                    .testTag("close_oauth_popup_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Close sign-in window",
+                                    tint = palette.textPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        androidx.compose.runtime.key(popupWv) {
+                            AndroidView(
+                                factory = {
+                                    (popupWv.parent as? ViewGroup)?.removeView(popupWv)
+                                    popupWv
+                                },
+                                onRelease = { view ->
+                                    (view.parent as? ViewGroup)?.removeView(view)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            )
+                        }
+                    }
+                }
             }
         }
     }

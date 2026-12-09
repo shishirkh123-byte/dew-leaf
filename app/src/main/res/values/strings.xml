@@ -17,4 +17,7 @@
     <string name="ai_shield_blocked_title">Clean Browsing Protection</string>
     <string name="ai_shield_blocked_subtitle">This page was blocked because it contains strictly restricted adult content.</string>
     <string name="go_home_button">Return to Home</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="google_account_sync_subtitle">Sign in for Chrome-style Google session across sites</string>
+    <string name="sign_out_label">Sign out</string>
 </resources>

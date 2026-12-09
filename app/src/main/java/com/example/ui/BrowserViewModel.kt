@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.app.Activity
 import android.app.Application
 import android.graphics.Bitmap
 import android.util.Log
@@ -18,6 +19,8 @@ import com.example.download.MultiChunkDownloader
 import com.example.namaz.NamazNotificationScheduler
 import com.example.namaz.NamazScheduleState
 import com.example.namaz.NamazTimeCalculator
+import com.example.security.GoogleAccountManager
+import com.example.security.GoogleAccountState
 import com.example.shield.AiPageShieldService
 import com.example.shield.ContentShieldEngine
 import com.example.shield.ShieldInspectionResult
@@ -77,6 +80,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val preferences = BrowserPreferences(application)
     private val downloader = MultiChunkDownloader(application, repository)
     private val aiShield = AiPageShieldService(application)
+    private val googleAccountManager = GoogleAccountManager(application)
+
+    val googleAccount: StateFlow<GoogleAccountState> = googleAccountManager.state
 
     val settings: StateFlow<BrowserSettings> = preferences.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BrowserSettings())
@@ -160,6 +166,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
+        googleAccountManager.initialize(viewModelScope)
+
         viewModelScope.launch {
             val initialBookmarks = repository.bookmarks.first()
             repository.seedDefaultBookmarksIfEmpty(initialBookmarks.size)
@@ -200,6 +208,28 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 val cityIdx = settings.value.selectedCityIndex
                 _namazSchedule.value = NamazTimeCalculator.computeSchedule(cityIdx)
             }
+        }
+    }
+
+    fun refreshGoogleSession() {
+        googleAccountManager.refreshFromCurrentState()
+    }
+
+    fun signInWithGoogle(activity: Activity?) {
+        googleAccountManager.signInWithGoogle(
+            activity = activity,
+            scope = viewModelScope,
+            onOpenWebSignIn = { signInUrl ->
+                navigateTo(signInUrl)
+            },
+            onSuccess = { msg -> showToast(msg) },
+            onError = { err -> showToast(err) }
+        )
+    }
+
+    fun signOutGoogle() {
+        googleAccountManager.signOut(viewModelScope) {
+            showToast("Signed out of Google")
         }
     }
 

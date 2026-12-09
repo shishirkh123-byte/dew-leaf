@@ -94,6 +94,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -104,6 +105,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil.compose.AsyncImage
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.BookmarkEntity
@@ -112,6 +114,7 @@ import com.example.data.local.HistoryEntity
 import com.example.download.ActiveDownloadItem
 import com.example.download.DownloadStatus
 import com.example.namaz.NamazTimeCalculator
+import com.example.security.GoogleAccountState
 import com.example.ui.BrowserTab
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalNoorGlassPalette
@@ -615,6 +618,9 @@ fun BrowserMenuSheet(
     availableUpdate: RemoteAppUpdate?,
     historyCount: Int,
     bookmarks: List<BookmarkEntity>,
+    googleAccount: GoogleAccountState,
+    onGoogleSignIn: () -> Unit,
+    onGoogleSignOut: () -> Unit,
     onToggleIncognito: () -> Unit,
     onToggleDesktopSite: () -> Unit,
     onToggleDayNight: () -> Unit,
@@ -675,6 +681,138 @@ fun BrowserMenuSheet(
                     style = MaterialTheme.typography.titleMedium,
                     color = palette.textPrimary
                 )
+            }
+
+            item(key = "google_account_card") {
+                val hasActiveGoogle = googleAccount.isSignedIn || googleAccount.isWebSessionSignedIn
+                LiquidGlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("menu_google_account_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (!googleAccount.photoUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = googleAccount.photoUrl,
+                                contentDescription = "Google Profile Photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .border(1.dp, palette.emerald.copy(alpha = 0.6f), CircleShape)
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (hasActiveGoogle) palette.emerald.copy(alpha = 0.22f)
+                                        else palette.accent.copy(alpha = 0.18f)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (hasActiveGoogle) palette.emerald.copy(alpha = 0.55f)
+                                        else palette.accent.copy(alpha = 0.45f),
+                                        CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (googleAccount.isSignedIn && googleAccount.displayName.isNotBlank()) {
+                                        googleAccount.displayName.first().uppercase()
+                                    } else {
+                                        "G"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (hasActiveGoogle) palette.emerald else palette.accent
+                                )
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = when {
+                                    googleAccount.isSignedIn ->
+                                        googleAccount.displayName.ifBlank { "Google Account" }
+                                    googleAccount.isWebSessionSignedIn ->
+                                        "Google Account Active"
+                                    else ->
+                                        stringResource(R.string.sign_in_with_google)
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = when {
+                                    googleAccount.isSignedIn ->
+                                        googleAccount.email.ifBlank { "Signed in with Google" }
+                                    googleAccount.isWebSessionSignedIn ->
+                                        "Signed in across Google sites in DewLeaf"
+                                    else ->
+                                        stringResource(R.string.google_account_sync_subtitle)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontSize = 11.sp
+                            )
+                        }
+
+                        if (googleAccount.isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                strokeWidth = 2.dp,
+                                color = palette.accent
+                            )
+                        } else if (hasActiveGoogle) {
+                            TextButton(
+                                onClick = onGoogleSignOut,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("menu_google_signout_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.sign_out_label),
+                                    color = palette.amber,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    onDismiss()
+                                    onGoogleSignIn()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.accent,
+                                    contentColor = Color(0xFF050811)
+                                ),
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("menu_google_signin_button")
+                            ) {
+                                Text(
+                                    text = "Sign in",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             item(key = "menu_row_1") {
