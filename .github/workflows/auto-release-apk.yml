@@ -17,24 +17,44 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
+
+      - name: Accept Android SDK licenses
+        run: |
+          mkdir -p "$ANDROID_HOME/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n" > "$ANDROID_HOME/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" > "$ANDROID_HOME/licenses/android-sdk-preview-license"
+          for mgr in "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager "$ANDROID_HOME/tools/bin/sdkmanager"; do
+            if [ -x "$mgr" ]; then
+              yes | "$mgr" --licenses > /dev/null 2>&1 || true
+            fi
+          done
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare signing keystores
+      - name: Prepare environment & signing keystores
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
+          if [ ! -f .env ] && [ -f .env.example ]; then
+            cp .env.example .env
+          fi
           if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+            python3 -c "import base64; open('debug.keystore', 'wb').write(base64.b64decode(open('debug.keystore.base64').read()))" || rm -f debug.keystore
+          fi
+          if [ ! -f debug.keystore ] || ! keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
+            rm -f debug.keystore
+            keytool -genkeypair -v -keystore debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
           if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            python3 -c "import os, base64; open('my-upload-key.jks', 'wb').write(base64.b64decode(os.environ['KEYSTORE_BASE64']))"
           fi
 
       - name: Build APK
@@ -46,10 +66,10 @@ jobs:
           chmod +x gradlew
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             export KEYSTORE_PATH="${PWD}/my-upload-key.jks"
-            ./gradlew assembleRelease --no-daemon
+            ./gradlew assembleRelease --no-daemon --max-workers=2 --no-configuration-cache -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
             cp app/build/outputs/apk/release/app-release.apk DewLeaf.apk
           else
-            ./gradlew assembleDebug --no-daemon
+            ./gradlew assembleDebug --no-daemon --max-workers=2 --no-configuration-cache -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
             cp app/build/outputs/apk/debug/app-debug.apk DewLeaf.apk
           fi
 
@@ -57,16 +77,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          VERSION_CODE=$(python3 -c "import json; print(json.load(open('update.json'))['versionCode'])")
-          VERSION_NAME=$(python3 -c "import json; print(json.load(open('update.json'))['versionName'])")
-          CHANGELOG=$(python3 -c "import json; print(json.load(open('update.json')).get('changelog', 'New DewLeaf update'))")
-          TAG="v${VERSION_NAME}-c${VERSION_CODE}"
+          python3 -c "import json; d=json.load(open('update.json')); open('.release_tag','w').write(f'v{d[\"versionName\"]}-c{d[\"versionCode\"]}'); open('.release_title','w').write(f'DewLeaf v{d[\"versionName\"]}'); open('.release_notes','w').write(d.get('changelog','New DewLeaf update'))"
+          TAG=$(cat .release_tag)
+          TITLE=$(cat .release_title)
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" DewLeaf.apk --clobber
           else
             gh release create "$TAG" DewLeaf.apk \
-              --title "DewLeaf v${VERSION_NAME}" \
-              --notes "${CHANGELOG}" \
+              --title "$TITLE" \
+              --notes-file .release_notes \
               --latest
           fi
