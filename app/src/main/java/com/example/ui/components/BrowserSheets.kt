@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -92,6 +94,7 @@ import com.example.ui.BrowserTab
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalNoorGlassPalette
 import com.example.update.AppUpdateManager
+import com.example.update.RemoteAppUpdate
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -483,6 +486,7 @@ fun BrowserMenuSheet(
     isDesktopSite: Boolean,
     isCheckingUpdate: Boolean,
     updateCheckStatus: String?,
+    availableUpdate: RemoteAppUpdate?,
     historyCount: Int,
     bookmarks: List<BookmarkEntity>,
     onToggleIncognito: () -> Unit,
@@ -496,15 +500,13 @@ fun BrowserMenuSheet(
     onSelectCity: (Int) -> Unit,
     onOpenUrl: (String) -> Unit,
     onDeleteBookmark: (Long) -> Unit,
-    onCheckForUpdates: (String) -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateRelease: (RemoteAppUpdate) -> Unit,
     onDismiss: () -> Unit
 ) {
     val palette = LocalNoorGlassPalette.current
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var feedUrlInput by remember(settings.updateFeedUrl) {
-        mutableStateOf(AppUpdateManager.effectiveFeedUrl(context, settings.updateFeedUrl))
-    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -776,6 +778,7 @@ fun BrowserMenuSheet(
             }
 
             item {
+                val notificationsAllowed = AppUpdateManager.areNotificationsEnabled(context)
                 LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier
@@ -784,7 +787,10 @@ fun BrowserMenuSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .clickable { onCheckForUpdates() },
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -800,24 +806,30 @@ fun BrowserMenuSheet(
                                 color = palette.emerald
                             )
                         }
-                        OutlinedTextField(
-                            value = feedUrlInput,
-                            onValueChange = { feedUrlInput = it },
-                            singleLine = true,
-                            placeholder = {
+                        if (availableUpdate != null) {
+                            Button(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenUpdateRelease(availableUpdate)
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.emerald,
+                                    contentColor = Color(0xFF050811)
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("install_available_update_button")
+                            ) {
                                 Text(
-                                    text = "https://raw.githubusercontent.com/.../update.json",
-                                    fontSize = 11.sp
+                                    text = "Update Ready: DewLeaf v${availableUpdate.versionName} — Download",
+                                    fontWeight = FontWeight.Bold
                                 )
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("update_feed_url_input")
-                        )
+                            }
+                        }
                         Button(
-                            onClick = { onCheckForUpdates(feedUrlInput) },
-                            enabled = !isCheckingUpdate,
+                            onClick = { onCheckForUpdates() },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = palette.emerald,
                                 contentColor = Color(0xFF050811)
@@ -828,8 +840,16 @@ fun BrowserMenuSheet(
                                 .minimumInteractiveComponentSize()
                                 .testTag("check_app_updates_button")
                         ) {
+                            if (isCheckingUpdate) {
+                                CircularProgressIndicator(
+                                    color = Color(0xFF050811),
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
                             Text(
-                                text = if (isCheckingUpdate) "Checking for updates…" else "Save & Check for Updates",
+                                text = if (isCheckingUpdate) "Checking for updates…" else "Check for Updates",
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -847,6 +867,18 @@ fun BrowserMenuSheet(
                                 color = statusColor,
                                 modifier = Modifier.testTag("update_check_status_text")
                             )
+                        }
+                        if (!notificationsAllowed) {
+                            TextButton(
+                                onClick = { AppUpdateManager.openNotificationSettings(context) },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Text(
+                                    text = "Notifications are blocked — Enable in Android Settings",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFF59E0B)
+                                )
+                            }
                         }
                     }
                 }
@@ -900,18 +932,11 @@ fun BrowserMenuSheet(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                            Column {
-                                Text(
-                                    text = "Developer",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = palette.textPrimary
-                                )
-                                Text(
-                                    text = "WhatsApp · wa.me/Visionary_0",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.emerald
-                                )
-                            }
+                            Text(
+                                text = "Developer",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = palette.textPrimary
+                            )
                         }
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.OpenInNew,

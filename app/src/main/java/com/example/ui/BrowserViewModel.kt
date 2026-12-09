@@ -141,6 +141,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var bannerAutoHideJob: Job? = null
     private var toastAutoHideJob: Job? = null
     private var aiNoticeAutoHideJob: Job? = null
+    private var updateCheckJob: Job? = null
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -179,8 +180,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
 
         // Silent startup update check if update.json URL is configured
-        viewModelScope.launch {
-            delay(1000)
+        updateCheckJob = viewModelScope.launch {
+            delay(600)
             val s = preferences.settings.first()
             if (!s.hasPromptedNotificationPermission) {
                 _shouldPromptNotificationPermission.value = true
@@ -691,10 +692,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun saveAndCheckUpdateFeed(feedUrlInput: String) {
-        viewModelScope.launch {
-            val cleaned = feedUrlInput.trim()
-            preferences.setUpdateFeedUrl(cleaned)
-            val effective = AppUpdateManager.effectiveFeedUrl(getApplication(), cleaned)
+        updateCheckJob?.cancel()
+        updateCheckJob = viewModelScope.launch {
+            val normalized = AppUpdateManager.normalizeFeedUrl(feedUrlInput)
+            preferences.setUpdateFeedUrl(normalized)
+            val effective = AppUpdateManager.effectiveFeedUrl(getApplication(), normalized)
             AppUpdateManager.schedulePeriodicChecks(getApplication(), effective.isNotBlank())
             if (effective.isBlank()) {
                 val msg = "Enter your GitHub raw update.json URL first"
@@ -706,12 +708,74 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun resetUpdateFeedToDefault() {
+        updateCheckJob?.cancel()
+        updateCheckJob = viewModelScope.launch {
+            preferences.setUpdateFeedUrl("")
+            val defaultUrl = AppUpdateManager.defaultFeedUrl(getApplication())
+            AppUpdateManager.schedulePeriodicChecks(getApplication(), defaultUrl.isNotBlank())
+            if (defaultUrl.isNotBlank()) {
+                checkForAppUpdates(feedUrl = defaultUrl, manual = true)
+            }
+        }
+    }
+
     fun dismissAvailableUpdate() {
         _availableUpdate.value = null
     }
 
+    fun triggerUpdateDownloadFromIntent(onOpenDownloads: () -> Unit) {
+        viewModelScope.launch {
+            val current = _availableUpdate.value
+            if (current != null && AppUpdateManager.isNewerVersion(current.versionCode)) {
+                downloadUpdateApk(current, onOpenDownloads)
+                return@launch
+            }
+            val feedUrl = AppUpdateManager.defaultFeedUrl(getApplication())
+            if (feedUrl.isBlank()) return@launch
+            val remote = AppUpdateManager.fetchManifest(feedUrl).getOrNull()
+            if (remote != null && AppUpdateManager.isNewerVersion(remote.versionCode)) {
+                _availableUpdate.value = remote
+                downloadUpdateApk(remote, onOpenDownloads)
+            }
+        }
+    }
+
+    fun downloadUpdateApk(update: RemoteAppUpdate, onOpenDownloads: () -> Unit) {
+        viewModelScope.launch {
+            showToast("Preparing DewLeaf v${update.versionName} download…")
+            val resolved = AppUpdateManager.resolveDirectApkDownload(update.apkUrl)
+            resolved.onSuccess { directApkUrl ->
+                downloader.startDownload(
+                    url = directApkUrl,
+                    contentDisposition = "attachment; filename=\"DewLeaf-v${update.versionName}.apk\"",
+                    mimeType = "application/vnd.android.package-archive"
+                )
+                if (!update.forceUpdate) {
+                    _availableUpdate.value = null
+                }
+                _updateCheckStatus.value = "Downloading DewLeaf v${update.versionName} APK in Downloads…"
+                onOpenDownloads()
+                showToast("Downloading DewLeaf v${update.versionName} APK…")
+            }.onFailure { err ->
+                val msg = err.message.orEmpty()
+                if (!update.forceUpdate) {
+                    _availableUpdate.value = null
+                }
+                if (msg.startsWith("WEB_URL:")) {
+                    val webUrl = msg.removePrefix("WEB_URL:")
+                    navigateTo(webUrl)
+                } else {
+                    val notice =
+                        "No APK release uploaded on GitHub yet — upload your DewLeaf APK in GitHub Releases to enable direct auto-download."
+                    _updateCheckStatus.value = notice
+                    showToast("No APK uploaded in GitHub Releases yet")
+                }
+            }
+        }
+    }
+
     private suspend fun checkForAppUpdates(feedUrl: String, manual: Boolean) {
-        if (_isCheckingUpdate.value) return
         _isCheckingUpdate.value = true
         if (manual) {
             _updateCheckStatus.value = "Checking GitHub update.json…"
@@ -729,8 +793,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             _updateCheckStatus.value =
                                 "Update ready: v${remote.versionName} (code ${remote.versionCode}) — notification sent"
                         } else {
-                            _updateCheckStatus.value =
+                            val msg =
                                 "Update found: v${remote.versionName} (code ${remote.versionCode}) — allow notifications to get alerts"
+                            _updateCheckStatus.value = msg
+                            if (manual) showToast(msg)
                         }
                     } else {
                         _updateCheckStatus.value =
@@ -741,10 +807,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         "Up to date: installed v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE}), GitHub has code ${remote.versionCode}"
                     _updateCheckStatus.value = statusMsg
                     if (manual) {
-                        showToast("You're on the latest DewLeaf version (code ${BuildConfig.VERSION_CODE})")
+                        showToast("Up to date: GitHub update.json has code ${remote.versionCode}")
                     }
                 }
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 val rawErr = err.message ?: "Network error"
                 val statusMsg = if (rawErr.contains("HTTP 404", ignoreCase = true)) {
                     "Check failed (HTTP 404) — make sure dew-leaf repo is Public & update.json is on main"

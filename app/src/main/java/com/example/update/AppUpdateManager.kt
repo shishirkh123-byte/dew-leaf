@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -34,7 +35,8 @@ data class RemoteAppUpdate(
 
 object AppUpdateManager {
 
-    const val CHANNEL_ID = "dewleaf_app_updates_channel"
+    const val CHANNEL_ID = "dewleaf_app_updates_v2"
+    const val EXTRA_TRIGGER_UPDATE_DOWNLOAD = "extra_trigger_update_download"
     private const val UPDATE_NOTIFICATION_ID = 9001
     private const val CHECK_ALARM_REQUEST_CODE = 9101
 
@@ -48,8 +50,20 @@ object AppUpdateManager {
     fun defaultFeedUrl(context: Context): String =
         runCatching { context.getString(R.string.default_update_feed_url).trim() }.getOrDefault("")
 
+    fun normalizeFeedUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        return if (!trimmed.startsWith("https://", ignoreCase = true) &&
+            !trimmed.startsWith("http://", ignoreCase = true)
+        ) {
+            "https://$trimmed"
+        } else {
+            trimmed
+        }
+    }
+
     fun effectiveFeedUrl(context: Context, savedFeedUrl: String): String =
-        savedFeedUrl.trim().ifBlank { defaultFeedUrl(context) }
+        normalizeFeedUrl(savedFeedUrl).ifBlank { defaultFeedUrl(context) }
 
     fun parseUpdateManifest(jsonText: String): RemoteAppUpdate? {
         if (jsonText.isBlank()) return null
@@ -83,23 +97,35 @@ object AppUpdateManager {
     }
 
     suspend fun fetchManifest(feedUrl: String): Result<RemoteAppUpdate?> = withContext(Dispatchers.IO) {
-        val cleanUrl = feedUrl.trim()
+        val cleanUrl = normalizeFeedUrl(feedUrl)
         if (!cleanUrl.startsWith("https://") && !cleanUrl.startsWith("http://")) {
             return@withContext Result.failure(IllegalArgumentException("Enter a valid https:// update.json URL"))
         }
-        runCatching {
-            val request = Request.Builder()
-                .url(cleanUrl)
-                .cacheControl(CacheControl.FORCE_NETWORK)
-                .header("Accept", "application/json")
-                .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    error("HTTP ${response.code}")
-                }
-                val body = response.body?.string().orEmpty()
-                parseUpdateManifest(body) ?: error("Invalid update.json format")
+        val firstAttempt = executeManifestRequest(cleanUrl)
+        if (firstAttempt.isSuccess) return@withContext firstAttempt
+
+        // If a stale GitHub ?token= query failed, retry once without query params
+        val stripped = cleanUrl.substringBefore("?").replace("/refs/heads/", "/")
+        if (stripped != cleanUrl) {
+            val retryAttempt = executeManifestRequest(stripped)
+            if (retryAttempt.isSuccess) return@withContext retryAttempt
+        }
+        firstAttempt
+    }
+
+    private fun executeManifestRequest(url: String): Result<RemoteAppUpdate?> = runCatching {
+        val request = Request.Builder()
+            .url(url)
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("Accept", "application/json")
+            .header("User-Agent", "DewLeaf-Android/${BuildConfig.VERSION_NAME}")
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                error("HTTP ${response.code}")
             }
+            val body = response.body?.string().orEmpty()
+            parseUpdateManifest(body) ?: error("Invalid update.json format")
         }
     }
 
@@ -112,14 +138,14 @@ object AppUpdateManager {
             ).apply {
                 description = context.getString(R.string.update_channel_description)
                 enableVibration(true)
+                enableLights(true)
             }
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(channel)
         }
     }
 
-    fun postUpdateNotification(context: Context, update: RemoteAppUpdate): Boolean {
-        ensureChannel(context)
+    fun areNotificationsEnabled(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -127,15 +153,16 @@ object AppUpdateManager {
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) return false
         }
+        return NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
 
-        val targetIntent = if (hasValidDownloadUrl(update.apkUrl)) {
-            Intent(Intent.ACTION_VIEW, Uri.parse(update.apkUrl)).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-        } else {
-            Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
+    fun postUpdateNotification(context: Context, update: RemoteAppUpdate): Boolean {
+        ensureChannel(context)
+        if (!areNotificationsEnabled(context)) return false
+
+        val targetIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_TRIGGER_UPDATE_DOWNLOAD, true)
         }
 
         val contentIntent = PendingIntent.getActivity(
@@ -155,6 +182,8 @@ object AppUpdateManager {
             .setContentText(summary)
             .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
             .build()
@@ -163,6 +192,109 @@ object AppUpdateManager {
             NotificationManagerCompat.from(context).notify(UPDATE_NOTIFICATION_ID, notification)
             true
         }.getOrDefault(false)
+    }
+
+    fun openNotificationSettings(context: Context) {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    suspend fun resolveDirectApkDownload(apkUrl: String): Result<String> = withContext(Dispatchers.IO) {
+        val trimmed = apkUrl.trim()
+        if (!hasValidDownloadUrl(trimmed)) {
+            return@withContext Result.failure(IllegalStateException("NO_RELEASE_APK"))
+        }
+        val lower = trimmed.lowercase()
+        if (lower.endsWith(".apk") || lower.contains(".apk?") || lower.contains("/releases/download/")) {
+            return@withContext Result.success(trimmed)
+        }
+
+        // Handle GitHub repository releases page URLs (e.g. https://github.com/user/repo/releases/latest)
+        val ghMatch = Regex("""https?://github\.com/([^/]+)/([^/]+)/releases(?:/.*)?""", RegexOption.IGNORE_CASE)
+            .find(trimmed)
+        if (ghMatch != null) {
+            val owner = ghMatch.groupValues[1]
+            val repo = ghMatch.groupValues[2]
+            val apiUrl = "https://api.github.com/repos/$owner/$repo/releases/latest"
+            val apiResult = fetchApkAssetFromGitHubReleaseApi(apiUrl)
+            if (apiResult.isSuccess) return@withContext apiResult
+            val listApiUrl = "https://api.github.com/repos/$owner/$repo/releases?per_page=1"
+            val listResult = fetchApkAssetFromGitHubReleasesListApi(listApiUrl)
+            if (listResult.isSuccess) return@withContext listResult
+            return@withContext Result.failure(IllegalStateException("NO_RELEASE_APK"))
+        }
+
+        // Otherwise check if HEAD points to a binary APK stream
+        val isApkStream = runCatching {
+            val req = Request.Builder()
+                .url(trimmed)
+                .head()
+                .header("User-Agent", "DewLeaf-Android/${BuildConfig.VERSION_NAME}")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val ct = resp.header("Content-Type").orEmpty().lowercase()
+                resp.isSuccessful && (ct.contains("android.package-archive") || ct.contains("octet-stream"))
+            }
+        }.getOrDefault(false)
+
+        if (isApkStream) {
+            Result.success(trimmed)
+        } else {
+            Result.failure(IllegalStateException("WEB_URL:$trimmed"))
+        }
+    }
+
+    private fun fetchApkAssetFromGitHubReleaseApi(apiUrl: String): Result<String> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl)
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "DewLeaf-Android/${BuildConfig.VERSION_NAME}")
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("NO_RELEASE_APK")
+            val json = JSONObject(resp.body?.string().orEmpty())
+            extractApkDownloadUrlFromReleaseJson(json) ?: error("NO_RELEASE_APK")
+        }
+    }
+
+    private fun fetchApkAssetFromGitHubReleasesListApi(apiUrl: String): Result<String> = runCatching {
+        val req = Request.Builder()
+            .url(apiUrl)
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "DewLeaf-Android/${BuildConfig.VERSION_NAME}")
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("NO_RELEASE_APK")
+            val arr = org.json.JSONArray(resp.body?.string().orEmpty())
+            if (arr.length() == 0) error("NO_RELEASE_APK")
+            extractApkDownloadUrlFromReleaseJson(arr.getJSONObject(0)) ?: error("NO_RELEASE_APK")
+        }
+    }
+
+    fun extractApkDownloadUrlFromReleaseJson(releaseJson: JSONObject): String? {
+        val assets = releaseJson.optJSONArray("assets") ?: return null
+        for (i in 0 until assets.length()) {
+            val asset = assets.optJSONObject(i) ?: continue
+            val name = asset.optString("name", "").lowercase()
+            val contentType = asset.optString("content_type", "").lowercase()
+            val url = asset.optString("browser_download_url", "").trim()
+            if (url.isNotBlank() && (name.endsWith(".apk") || contentType.contains("android.package-archive"))) {
+                return url
+            }
+        }
+        return null
     }
 
     fun openUpdateUrl(context: Context, apkUrl: String): Boolean {

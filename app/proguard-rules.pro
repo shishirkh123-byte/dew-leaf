@@ -1,21 +1,37 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# DewLeaf Release Obfuscation & Protection Rules
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Hide original source file names and strip debug/verbose logs in release APKs
+-renamesourcefileattribute SourceFile
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep AndroidManifest entry points (Activity, BroadcastReceivers, FileProvider)
+-keep public class com.example.MainActivity
+-keep public class com.example.namaz.NamazAlarmReceiver
+-keep public class com.example.namaz.BootReceiver
+-keep public class com.example.update.AppUpdateCheckReceiver
+-keep class * extends androidx.lifecycle.ViewModel {
+    <init>(...);
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep Room database schema & entities
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class com.example.data.local.** { *; }
+-keep @androidx.room.Dao interface com.example.data.local.** { *; }
+
+# Keep Android WebView JavaScript/CustomView bridges if present
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# Prevent R8 warnings on optional JVM/OkHttp/Firebase annotations
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**

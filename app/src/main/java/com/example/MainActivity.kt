@@ -105,6 +105,7 @@ import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     private var incomingUrlState by mutableStateOf<String?>(null)
+    private var updateDownloadTriggerCount by mutableStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -115,9 +116,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         enablePeakDisplayRefreshRate()
         incomingUrlState = extractIncomingUrl(intent)
+        if (intent?.getBooleanExtra(AppUpdateManager.EXTRA_TRIGGER_UPDATE_DOWNLOAD, false) == true) {
+            updateDownloadTriggerCount++
+        }
 
         setContent {
-            NoorBrowserApp(initialViewUrl = incomingUrlState)
+            NoorBrowserApp(
+                initialViewUrl = incomingUrlState,
+                updateDownloadTriggerCount = updateDownloadTriggerCount
+            )
         }
     }
 
@@ -127,6 +134,9 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         extractIncomingUrl(intent)?.let { url ->
             incomingUrlState = url
+        }
+        if (intent.getBooleanExtra(AppUpdateManager.EXTRA_TRIGGER_UPDATE_DOWNLOAD, false)) {
+            updateDownloadTriggerCount++
         }
     }
 
@@ -161,6 +171,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun NoorBrowserApp(
     initialViewUrl: String? = null,
+    updateDownloadTriggerCount: Int = 0,
     viewModel: BrowserViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -361,9 +372,21 @@ fun NoorBrowserApp(
         }
     }
 
+    LaunchedEffect(availableUpdate) {
+        if (availableUpdate != null) {
+            showMenuSheet = false
+        }
+    }
+
     LaunchedEffect(initialViewUrl) {
         if (!initialViewUrl.isNullOrBlank()) {
             viewModel.navigateTo(initialViewUrl)
+        }
+    }
+
+    LaunchedEffect(updateDownloadTriggerCount) {
+        if (updateDownloadTriggerCount > 0) {
+            viewModel.triggerUpdateDownloadFromIntent { showDownloadsSheet = true }
         }
     }
 
@@ -591,6 +614,7 @@ fun NoorBrowserApp(
                     isDesktopSite = isDesktopSite,
                     isCheckingUpdate = isCheckingUpdate,
                     updateCheckStatus = updateCheckStatus,
+                    availableUpdate = availableUpdate,
                     historyCount = history.size,
                     bookmarks = bookmarks,
                     onToggleIncognito = { viewModel.toggleIncognitoOnNewOrCurrentTab() },
@@ -604,7 +628,7 @@ fun NoorBrowserApp(
                     onSelectCity = { viewModel.selectNamazCity(it) },
                     onOpenUrl = { url -> viewModel.navigateTo(url) },
                     onDeleteBookmark = { id -> viewModel.removeBookmark(id) },
-                    onCheckForUpdates = { feedUrl ->
+                    onCheckForUpdates = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             ContextCompat.checkSelfPermission(
                                 context,
@@ -614,7 +638,10 @@ fun NoorBrowserApp(
                             pendingNotificationPurpose = "update"
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
-                        viewModel.saveAndCheckUpdateFeed(feedUrl)
+                        viewModel.resetUpdateFeedToDefault()
+                    },
+                    onOpenUpdateRelease = { update ->
+                        viewModel.downloadUpdateApk(update) { showDownloadsSheet = true }
                     },
                     onDismiss = { showMenuSheet = false }
                 )
@@ -656,13 +683,7 @@ fun NoorBrowserApp(
                     confirmButton = {
                         Button(
                             onClick = {
-                                val opened = AppUpdateManager.openUpdateUrl(context, update.apkUrl)
-                                if (!opened) {
-                                    viewModel.showToast("Release download URL not set yet in update.json")
-                                }
-                                if (!update.forceUpdate) {
-                                    viewModel.dismissAvailableUpdate()
-                                }
+                                viewModel.downloadUpdateApk(update) { showDownloadsSheet = true }
                             },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = palette.emerald,

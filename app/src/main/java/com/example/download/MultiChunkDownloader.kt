@@ -662,7 +662,10 @@ class MultiChunkDownloader(
     }
 
     private fun guessMimeFromUrl(url: String): String {
-        val ext = MimeTypeMap.getFileExtensionFromUrl(url)
+        val ext = MimeTypeMap.getFileExtensionFromUrl(url).lowercase()
+        if (ext == "apk" || url.substringBefore("?").lowercase().endsWith(".apk")) {
+            return "application/vnd.android.package-archive"
+        }
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
     }
 

@@ -90,5 +90,26 @@ class ExampleRobolectricTest {
             "https://raw.githubusercontent.com/shishirkh123-byte/dew-leaf/main/update.json",
             AppUpdateManager.defaultFeedUrl(context)
         )
+        assertEquals(
+            "https://raw.githubusercontent.com/shishirkh123-byte/dew-leaf/main/update.json",
+            AppUpdateManager.normalizeFeedUrl("raw.githubusercontent.com/shishirkh123-byte/dew-leaf/main/update.json")
+        )
+        val releaseJson = org.json.JSONObject(
+            """
+            {
+              "assets": [
+                {
+                  "name": "DewLeaf-v1.0.1.apk",
+                  "content_type": "application/vnd.android.package-archive",
+                  "browser_download_url": "https://github.com/shishirkh123-byte/dew-leaf/releases/download/v1.0.1/DewLeaf-v1.0.1.apk"
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        assertEquals(
+            "https://github.com/shishirkh123-byte/dew-leaf/releases/download/v1.0.1/DewLeaf-v1.0.1.apk",
+            AppUpdateManager.extractApkDownloadUrlFromReleaseJson(releaseJson)
+        )
     }
 }

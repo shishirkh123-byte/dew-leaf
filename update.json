@@ -1,7 +1,7 @@
 {
-  "versionCode": 2,
-  "versionName": "1.0.1",
+  "versionCode": 3,
+  "versionName": "1.0.2",
   "apkUrl": "https://github.com/shishirkh123-byte/dew-leaf/releases/latest",
-  "changelog": "Improved update & Namaz notifications, dedicated Chrome-style History view, and developer support.",
+  "changelog": "R8 code protection enabled, cleaner Developer contact button & stability polish.",
   "forceUpdate": false
 }
