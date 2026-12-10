@@ -34,6 +34,8 @@ object ContentShieldEngine {
         "ytimg.com",
         "ggpht.com",
         "youtubei.googleapis.com",
+        "googleapis.com",
+        "googleusercontent.com",
         "gstatic.com"
     )
 
@@ -155,6 +157,9 @@ object ContentShieldEngine {
         "aistudio.google.com",
         "ai.google.dev",
         "accounts.google.com",
+        "googleapis.com",
+        "googleusercontent.com",
+        "gstatic.com",
         "figma.com",
         "canva.com",
         "notion.so",
@@ -189,13 +194,10 @@ object ContentShieldEngine {
         val host = uri.host?.lowercase().orEmpty()
         if (host.isBlank()) return false
 
-        // Note: check ad/tracker hosts before safe allowlist only when explicitly NOT an allowed stream host
+        // Fast O(1) domain hash lookup for safe streams, Google/AI Studio CDNs, and open-source portals
         if (hostMatches(host, downloadSafeHostAllowlist)) return false
 
-        val lowerPath = uri.encodedPath?.lowercase().orEmpty()
-        for (ext in downloadFileExtensions) {
-            if (lowerPath.endsWith(ext)) return false
-        }
+        if (adBlockEnabled && hostMatches(host, adTrackerHosts)) return true
 
         if (host.endsWith(".xxx") || host.endsWith(".porn") || host.endsWith(".sex") || host.endsWith(".adult")) {
             return true
@@ -203,6 +205,13 @@ object ContentShieldEngine {
         if (hostMatches(host, strictAdultDomains)) return true
         for (token in strictAdultHostTokens) {
             if (host.contains(token)) return true
+        }
+
+        val lowerPath = uri.encodedPath?.lowercase().orEmpty()
+        if (lowerPath.isNotEmpty()) {
+            for (ext in downloadFileExtensions) {
+                if (lowerPath.endsWith(ext)) return false
+            }
         }
 
         val lowerQuery = uri.encodedQuery?.lowercase().orEmpty()
@@ -214,7 +223,7 @@ object ContentShieldEngine {
             }
         }
 
-        return adBlockEnabled && hostMatches(host, adTrackerHosts)
+        return false
     }
 
     fun isProtectedDownloadOrSafeHost(url: String): Boolean {

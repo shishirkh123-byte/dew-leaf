@@ -16,12 +16,8 @@ android {
     applicationId = "com.aistudio.noorbrowser.kxrmpv"
     minSdk = 24
     targetSdk = 36
-    versionCode = 9
-    versionName = "1.0.8"
-
-    if (!file("google-services.json").exists()) {
-      resValue("string", "default_web_client_id", "")
-    }
+    versionCode = 10
+    versionName = "1.0.9"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

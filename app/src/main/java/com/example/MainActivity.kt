@@ -293,6 +293,7 @@ fun NoorBrowserApp(
     }
     webViewCallbacks.adBlockEnabled = settings.adBlockEnabled
     webViewCallbacks.aiShieldEnabled = settings.aiShieldEnabled
+    webViewCallbacks.canRunAiInspection = settings.aiShieldEnabled && viewModel.isAiShieldAvailable
 
     DisposableEffect(Unit) {
         onDispose {
@@ -316,8 +317,11 @@ fun NoorBrowserApp(
         viewModel.webViewCommands.collect { cmd ->
             when (cmd) {
                 is WebViewCommand.LoadUrl -> {
-                    webViewPoolHolder.requestedUrlByTab[cmd.tabId] = cmd.url
-                    webViewPoolHolder.pool[cmd.tabId]?.loadUrl(cmd.url)
+                    val existingWv = webViewPoolHolder.pool[cmd.tabId]
+                    if (existingWv != null && webViewPoolHolder.requestedUrlByTab[cmd.tabId] != cmd.url) {
+                        webViewPoolHolder.requestedUrlByTab[cmd.tabId] = cmd.url
+                        existingWv.loadUrl(cmd.url)
+                    }
                 }
                 is WebViewCommand.GoBack -> webViewPoolHolder.pool[cmd.tabId]?.goBack()
                 is WebViewCommand.GoForward -> webViewPoolHolder.pool[cmd.tabId]?.goForward()
@@ -568,6 +572,7 @@ fun NoorBrowserApp(
                     } else {
                         BrowserWebViewStage(
                             activeTab = activeTab,
+                            loadingProgressFlow = viewModel.activeLoadingProgress,
                             poolHolder = webViewPoolHolder,
                             callbacks = webViewCallbacks,
                             isDesktopSite = isDesktopSite,

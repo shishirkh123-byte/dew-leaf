@@ -54,6 +54,11 @@ sealed interface ShieldInspectionResult {
 
 class AiPageShieldService(private val context: Context) {
 
+    fun isConfigured(): Boolean =
+        runCatching {
+            FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
+        }.getOrDefault(false)
+
     private val shieldSchema = Schema.obj(
         properties = mapOf(
             "blockEntirePage" to Schema.boolean(

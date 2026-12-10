@@ -9,7 +9,6 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -82,8 +81,14 @@ class GoogleAccountManager(private val appContext: Context) {
     }
 
     private fun resolveWebClientId(): String {
-        return runCatching { appContext.getString(R.string.default_web_client_id).trim() }
-            .getOrDefault("")
+        return runCatching {
+            val resId = appContext.resources.getIdentifier(
+                "default_web_client_id",
+                "string",
+                appContext.packageName
+            )
+            if (resId != 0) appContext.getString(resId).trim() else ""
+        }.getOrDefault("")
     }
 
     private fun hasGoogleWebCookies(): Boolean {

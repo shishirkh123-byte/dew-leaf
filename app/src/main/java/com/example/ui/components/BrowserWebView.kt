@@ -73,10 +73,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.shield.ContentShieldEngine
 import com.example.ui.BrowserTab
 import com.example.ui.theme.LocalNoorGlassPalette
+import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 
 private const val DESKTOP_USER_AGENT =
@@ -97,6 +99,7 @@ fun sanitizeChromeUserAgent(rawUa: String): String {
 class WebViewHostCallbacks(
     var adBlockEnabled: Boolean = true,
     var aiShieldEnabled: Boolean = true,
+    var canRunAiInspection: Boolean = true,
     var onProgress: (String, Int) -> Unit = { _, _ -> },
     var onMetadataUpdate: (String, String, String, Boolean, Boolean) -> Unit = { _, _, _, _, _ -> },
     var onPageFinished: (String, String, String, Boolean, Boolean) -> Unit = { _, _, _, _, _ -> },
@@ -202,6 +205,10 @@ class PooledWebViewHolder(
             (existing.parent as? ViewGroup)?.removeView(existing)
             existing.onResume()
             markActiveTabPriority(tab.id)
+            if (tab.url.isNotBlank() && requestedUrlByTab[tab.id] != tab.url) {
+                requestedUrlByTab[tab.id] = tab.url
+                existing.loadUrl(tab.url)
+            }
             return existing
         }
 
@@ -302,7 +309,7 @@ class PooledWebViewHolder(
                 mediaPlaybackRequiresUserGesture = false
                 allowContentAccess = true
                 allowFileAccess = false
-                offscreenPreRaster = true
+                offscreenPreRaster = false
                 textZoom = 100
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 cacheMode = WebSettings.LOAD_DEFAULT
@@ -551,6 +558,21 @@ class PooledWebViewHolder(
                 return true
             }
 
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                val safeUrl = url.orEmpty()
+                if (safeUrl.isNotBlank() && safeUrl != "about:blank") {
+                    requestedUrlByTab[tab.id] = safeUrl
+                    callbacks.onMetadataUpdate(
+                        tab.id,
+                        safeUrl,
+                        view?.title.orEmpty(),
+                        view?.canGoBack() == true,
+                        view?.canGoForward() == true
+                    )
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 val safeUrl = url.orEmpty()
@@ -574,7 +596,7 @@ class PooledWebViewHolder(
                     view?.canGoForward() == true
                 )
 
-                if (callbacks.aiShieldEnabled && view != null) {
+                if (callbacks.aiShieldEnabled && callbacks.canRunAiInspection && view != null) {
                     if (ContentShieldEngine.isTrustedFastHost(safeUrl)) {
                         callbacks.onInspectDom(tab.id, safeUrl, "{}", null)
                     } else {
@@ -599,6 +621,7 @@ class PooledWebViewHolder(
 @Composable
 fun BrowserWebViewStage(
     activeTab: BrowserTab,
+    loadingProgressFlow: StateFlow<Int>,
     poolHolder: PooledWebViewHolder,
     callbacks: WebViewHostCallbacks,
     isDesktopSite: Boolean,
@@ -635,10 +658,6 @@ fun BrowserWebViewStage(
                             wv.settings.userAgentString = if (isDesktopSite) DESKTOP_USER_AGENT else poolHolder.defaultUserAgent
                             wv.settings.loadWithOverviewMode = isDesktopSite
                         }
-                        if (activeTab.url.isNotBlank() && poolHolder.requestedUrlByTab[activeTab.id] != activeTab.url) {
-                            poolHolder.requestedUrlByTab[activeTab.id] = activeTab.url
-                            wv.loadUrl(activeTab.url)
-                        }
                     },
                     onRelease = { wv ->
                         // Detach cleanly without destroying Chromium state so switching back is instant
@@ -648,17 +667,14 @@ fun BrowserWebViewStage(
                 )
             }
 
-            if (activeTab.isLoading) {
-                LinearProgressIndicator(
-                    progress = { (activeTab.loadingProgress / 100f).coerceIn(0.05f, 1f) },
-                    color = palette.accent,
-                    trackColor = Color.Transparent,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.5.dp)
-                        .align(Alignment.TopCenter)
-                )
-            }
+            TabLoadingProgressBar(
+                loadingProgressFlow = loadingProgressFlow,
+                color = palette.accent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .align(Alignment.TopCenter)
+            )
 
             val popupWv = poolHolder.activePopupWebView
             if (popupWv != null && poolHolder.activePopupTabId == activeTab.id) {
@@ -871,5 +887,22 @@ private fun BlockedContentScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TabLoadingProgressBar(
+    loadingProgressFlow: StateFlow<Int>,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val progress by loadingProgressFlow.collectAsStateWithLifecycle()
+    if (progress in 1..99) {
+        LinearProgressIndicator(
+            progress = { (progress / 100f).coerceIn(0.05f, 1f) },
+            color = color,
+            trackColor = Color.Transparent,
+            modifier = modifier
+        )
     }
 }

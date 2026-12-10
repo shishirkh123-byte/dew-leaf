@@ -83,6 +83,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val googleAccountManager = GoogleAccountManager(application)
 
     val googleAccount: StateFlow<GoogleAccountState> = googleAccountManager.state
+    val isAiShieldAvailable: Boolean get() = aiShield.isConfigured()
 
     val settings: StateFlow<BrowserSettings> = preferences.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BrowserSettings())
@@ -100,6 +101,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     private val _activeTabId = MutableStateFlow(_tabs.value.first().id)
     val activeTabId: StateFlow<String> = _activeTabId.asStateFlow()
+
+    private val _activeLoadingProgress = MutableStateFlow(0)
+    val activeLoadingProgress: StateFlow<Int> = _activeLoadingProgress.asStateFlow()
+
+    private val progressByTab = mutableMapOf<String, Int>()
 
     private val _urlBarText = MutableStateFlow("")
     val urlBarText: StateFlow<String> = _urlBarText.asStateFlow()
@@ -286,13 +292,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
         }
+        progressByTab[targetId] = 12
+        if (targetId == _activeTabId.value) {
+            _activeLoadingProgress.value = 12
+        }
         updateTab(targetId) {
             it.copy(
                 url = cleanUrl,
                 isBlockedPage = false,
                 blockedReason = "",
-                isLoading = true,
-                loadingProgress = 12,
                 shieldStatus = "Scanning…"
             )
         }
@@ -304,6 +312,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val id = _activeTabId.value
         inspectionJobs[id]?.cancel()
         inspectedUrlsByTab.remove(id)
+        progressByTab[id] = 0
+        _activeLoadingProgress.value = 0
         _aiStatusMessage.value = null
         updateTab(id) {
             it.copy(
@@ -362,6 +372,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun switchToTab(tabId: String) {
         if (_tabs.value.none { it.id == tabId }) return
         _activeTabId.value = tabId
+        _activeLoadingProgress.value = progressByTab[tabId] ?: 0
         val tab = getActiveTab()
         _urlBarText.value = tab.url
     }
@@ -369,6 +380,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun closeTab(tabId: String) {
         inspectionJobs[tabId]?.cancel()
         inspectedUrlsByTab.remove(tabId)
+        progressByTab.remove(tabId)
         _webViewCommands.tryEmit(WebViewCommand.DisposeTab(tabId))
 
         val current = _tabs.value
@@ -376,6 +388,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val fresh = BrowserTab()
             _tabs.value = listOf(fresh)
             _activeTabId.value = fresh.id
+            _activeLoadingProgress.value = 0
             _urlBarText.value = ""
             return
         }
@@ -387,6 +400,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val nextIdx = (idx - 1).coerceIn(0, updated.lastIndex)
             val nextTab = updated[nextIdx]
             _activeTabId.value = nextTab.id
+            _activeLoadingProgress.value = progressByTab[nextTab.id] ?: 0
             _urlBarText.value = nextTab.url
         }
     }
@@ -450,14 +464,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onWebPageProgress(tabId: String, progress: Int) {
-        val current = _tabs.value.firstOrNull { it.id == tabId } ?: return
-        val nextLoading = progress < 100
-        if (current.loadingProgress == progress && current.isLoading == nextLoading) return
-        updateTab(tabId) {
-            it.copy(
-                loadingProgress = progress,
-                isLoading = nextLoading
-            )
+        val clamped = progress.coerceIn(0, 100)
+        if (progressByTab[tabId] == clamped) return
+        progressByTab[tabId] = clamped
+        if (tabId == _activeTabId.value) {
+            _activeLoadingProgress.value = clamped
         }
     }
 
@@ -469,7 +480,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         canGoForward: Boolean
     ) {
         val current = _tabs.value.firstOrNull { it.id == tabId } ?: return
-        val effectiveTitle = title.ifBlank { url.removePrefix("https://").removePrefix("http://") }
+        val effectiveTitle = title.ifBlank { current.title.ifBlank { url.removePrefix("https://").removePrefix("http://") } }
         if (current.url == url &&
             current.title == effectiveTitle &&
             current.canGoBack == canGoBack &&
@@ -507,7 +518,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         canGoForward: Boolean
     ) {
         onWebPageMetadataUpdate(tabId, url, title, canGoBack, canGoForward)
-        updateTab(tabId) { it.copy(isLoading = false, loadingProgress = 100) }
+        progressByTab[tabId] = 100
+        if (tabId == _activeTabId.value) {
+            _activeLoadingProgress.value = 100
+        }
 
         val tab = _tabs.value.firstOrNull { it.id == tabId } ?: return
         if (!tab.isIncognito && url.startsWith("http")) {

@@ -1,7 +1,7 @@
 {
-  "versionCode": 9,
-  "versionName": "1.0.8",
+  "versionCode": 10,
+  "versionName": "1.0.9",
   "apkUrl": "https://github.com/shishirkh123-byte/dew-leaf/releases/latest",
-  "changelog": "Added Chrome-style Sign in with Google account card and fixed website Google Sign-In popups.",
+  "changelog": "Fixed GitHub build, eliminated SPA double-loading (Chat/Preview), and boosted scrolling/loading speed.",
   "forceUpdate": false
 }
