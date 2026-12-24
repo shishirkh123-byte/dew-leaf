@@ -27,6 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -52,6 +53,13 @@ enum class DownloadStatus {
     MERGING,
     PAUSED,
     COMPLETED,
+    FAILED
+}
+
+enum class DownloadOpenResult {
+    OPENED,
+    APK_OPENED_FILES,
+    OPENED_FOLDER,
     FAILED
 }
 
@@ -131,6 +139,46 @@ class MultiChunkDownloader(
 
     private val jobs = mutableMapOf<String, Job>()
     private val requestMetaById = mutableMapOf<String, Pair<String?, String?>>()
+
+    init {
+        hydratePersistedDownloads()
+    }
+
+    private fun hydratePersistedDownloads() {
+        scope.launch {
+            runCatching {
+                val persisted = repository.downloads.first()
+                if (persisted.isNotEmpty()) {
+                    val mapped = persisted.map { rec ->
+                        val parsedStatus = runCatching { DownloadStatus.valueOf(rec.status) }
+                            .getOrDefault(DownloadStatus.COMPLETED)
+                        val isComplete = parsedStatus == DownloadStatus.COMPLETED
+                        ActiveDownloadItem(
+                            id = rec.id,
+                            filename = rec.filename,
+                            url = rec.url,
+                            mimeType = rec.mimeType,
+                            totalBytes = rec.totalBytes,
+                            downloadedBytes = if (isComplete && rec.downloadedBytes <= 0L && rec.totalBytes > 0L) {
+                                rec.totalBytes
+                            } else rec.downloadedBytes,
+                            chunkProgress = if (isComplete) List(8) { 1f } else List(8) { 0f },
+                            speedBytesPerSec = 0L,
+                            isMultiThreaded = true,
+                            status = if (parsedStatus == DownloadStatus.DOWNLOADING || parsedStatus == DownloadStatus.PROBING || parsedStatus == DownloadStatus.MERGING) {
+                                DownloadStatus.PAUSED
+                            } else parsedStatus,
+                            localUri = rec.localUri
+                        )
+                    }
+                    _activeDownloads.update { existing ->
+                        val existingIds = existing.map { it.id }.toSet()
+                        existing + mapped.filterNot { it.id in existingIds }
+                    }
+                }
+            }
+        }
+    }
 
     fun startDownload(
         url: String,
@@ -668,10 +716,11 @@ class MultiChunkDownloader(
         return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", shareFile)
     }
 
-    suspend fun openDownloadedFileAsync(item: ActiveDownloadItem): Boolean {
-        val uriString = item.localUri ?: return false
+    suspend fun openDownloadedFileAsync(item: ActiveDownloadItem): DownloadOpenResult {
+        val uriString = item.localUri ?: return DownloadOpenResult.FAILED
         val safeName = sanitizeFilename(item.filename)
-        val effectiveMime = if (safeName.endsWith(".apk", ignoreCase = true)) {
+        val isApk = safeName.endsWith(".apk", ignoreCase = true)
+        val effectiveMime = if (isApk) {
             "application/vnd.android.package-archive"
         } else {
             item.mimeType
@@ -703,25 +752,49 @@ class MultiChunkDownloader(
         }
 
         return withContext(Dispatchers.Main) {
-            val openedDirect = runCatching {
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(resolvedOpenUri, effectiveMime)
-                    clipData = ClipData.newRawUri("", resolvedOpenUri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-                true
-            }.getOrDefault(false)
+            if (!isApk) {
+                val openedDirect = runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(resolvedOpenUri, effectiveMime)
+                        clipData = ClipData.newRawUri("", resolvedOpenUri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                    true
+                }.getOrDefault(false)
 
-            if (openedDirect) return@withContext true
+                if (openedDirect) return@withContext DownloadOpenResult.OPENED
+            } else {
+                // Android 8+ blocks direct in-app APK install without REQUEST_INSTALL_PACKAGES (restricted by Play Policy).
+                // Try direct ACTION_VIEW first in case the OS installer accepts it; otherwise open system Downloads/Files cleanly.
+                val openedApk = runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(resolvedOpenUri, effectiveMime)
+                        clipData = ClipData.newRawUri("", resolvedOpenUri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    if (intent.resolveActivity(context.packageManager) != null) {
+                        context.startActivity(intent)
+                        true
+                    } else false
+                }.getOrDefault(false)
 
-            runCatching {
+                if (openedApk) return@withContext DownloadOpenResult.OPENED
+            }
+
+            val openedDownloads = runCatching {
                 val downloadsIntent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(downloadsIntent)
                 true
             }.getOrDefault(false)
+
+            when {
+                openedDownloads && isApk -> DownloadOpenResult.APK_OPENED_FILES
+                openedDownloads -> DownloadOpenResult.OPENED_FOLDER
+                else -> DownloadOpenResult.FAILED
+            }
         }
     }
 

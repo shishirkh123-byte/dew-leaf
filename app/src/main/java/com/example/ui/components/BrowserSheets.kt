@@ -65,7 +65,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -114,6 +115,13 @@ import com.example.data.local.HistoryEntity
 import com.example.download.ActiveDownloadItem
 import com.example.download.DownloadStatus
 import com.example.namaz.NamazTimeCalculator
+import com.example.network.BrowserProxyManager
+import com.example.network.ProxyRegion
+import com.example.network.ProxyState
+import com.example.network.ProxyStatus
+import com.example.security.GOOGLE_ADD_ACCOUNT_URL
+import com.example.security.GOOGLE_MANAGE_ACCOUNT_URL
+import com.example.security.GOOGLE_PASSWORDS_URL
 import com.example.security.GoogleAccountState
 import com.example.ui.BrowserTab
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -483,7 +491,8 @@ fun TabsBottomSheet(
     activeTabId: String,
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
-    onNewTab: (Boolean) -> Unit,
+    onCloseAllTabs: () -> Unit,
+    onNewTab: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val palette = LocalNoorGlassPalette.current
@@ -509,23 +518,27 @@ fun TabsBottomSheet(
                     style = MaterialTheme.typography.titleMedium,
                     color = palette.textPrimary
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { onNewTab(true) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFA855F7).copy(alpha = 0.22f),
-                            contentColor = Color(0xFFE9D5FF)
-                        ),
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("new_private_tab_button")
-                    ) {
-                        Icon(Icons.Filled.VisibilityOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text("Private", fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (tabs.size > 1) {
+                        TextButton(
+                            onClick = onCloseAllTabs,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("close_all_tabs_button")
+                        ) {
+                            Text(
+                                text = "Close all",
+                                color = Color(0xFFFB7185),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                     Button(
-                        onClick = { onNewTab(false) },
+                        onClick = onNewTab,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = palette.accent,
                             contentColor = Color(0xFF050811)
@@ -536,7 +549,7 @@ fun TabsBottomSheet(
                             .testTag("new_tab_button")
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text("New Tab", fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
+                        Text("New Tab", fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
                     }
                 }
             }
@@ -547,57 +560,86 @@ fun TabsBottomSheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(280.dp)
+                    .heightIn(min = 160.dp, max = 380.dp)
             ) {
                 items(tabs, key = { it.id }) { tab ->
                     val isCurrent = tab.id == activeTabId
+                    val domainLabel = remember(tab.url) {
+                        if (tab.url.isBlank()) "Home"
+                        else runCatching { Uri.parse(tab.url).host.orEmpty() }
+                            .getOrDefault("")
+                            .removePrefix("www.")
+                            .ifBlank { tab.url }
+                    }
                     LiquidGlassCard(
                         borderTint = if (isCurrent) palette.accent else null,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
                             .clickable { onSelectTab(tab.id) }
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                .padding(start = 12.dp, top = 6.dp, bottom = 12.dp, end = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = if (tab.isIncognito) "🕵️ ${tab.title}" else tab.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = palette.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier.weight(1f)
-                                )
+                                ) {
+                                    if (isCurrent) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(palette.accent)
+                                        )
+                                    }
+                                    Text(
+                                        text = tab.title.ifBlank { domainLabel },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (isCurrent) palette.accent else palette.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 IconButton(
                                     onClick = { onCloseTab(tab.id) },
                                     modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(palette.textMuted.copy(alpha = 0.16f))
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("close_tab_button")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Close Tab",
-                                        tint = palette.textPrimary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .background(palette.textMuted.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Close Tab",
+                                            tint = palette.textPrimary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
                                 }
                             }
                             Text(
-                                text = tab.url.ifBlank { "Animated Nature Home" },
+                                text = domainLabel,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                fontSize = 11.sp
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(end = 8.dp)
                             )
                         }
                     }
@@ -611,8 +653,9 @@ fun TabsBottomSheet(
 fun BrowserMenuSheet(
     visible: Boolean,
     settings: BrowserSettings,
-    isIncognito: Boolean,
     isDesktopSite: Boolean,
+    blockedAdsCount: Int,
+    proxyState: ProxyState,
     isCheckingUpdate: Boolean,
     updateCheckStatus: String?,
     availableUpdate: RemoteAppUpdate?,
@@ -621,11 +664,13 @@ fun BrowserMenuSheet(
     googleAccount: GoogleAccountState,
     onGoogleSignIn: () -> Unit,
     onGoogleSignOut: () -> Unit,
-    onToggleIncognito: () -> Unit,
+    onSelectProxyRegion: (ProxyRegion) -> Unit,
+    onToggleProxy: (ProxyRegion) -> Unit,
+    onConnectCustomProxy: (String) -> Unit,
     onToggleDesktopSite: () -> Unit,
     onToggleDayNight: () -> Unit,
-    onToggleAiShield: () -> Unit,
     onToggleAdBlock: () -> Unit,
+    onToggleAutoHideBar: () -> Unit,
     onToggleNamazNotifs: () -> Unit,
     onOpenFindInPage: () -> Unit,
     onOpenHistoryLayer: () -> Unit,
@@ -641,6 +686,8 @@ fun BrowserMenuSheet(
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
     var notificationsAllowed by remember { mutableStateOf(true) }
+    var showCustomProxyField by remember { mutableStateOf(false) }
+    var customProxyInput by remember { mutableStateOf("") }
 
     LaunchedEffect(context, visible) {
         if (visible) {
@@ -690,125 +737,164 @@ fun BrowserMenuSheet(
                         .fillMaxWidth()
                         .testTag("menu_google_account_card")
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (!googleAccount.photoUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = googleAccount.photoUrl,
-                                contentDescription = "Google Profile Photo",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .border(1.dp, palette.emerald.copy(alpha = 0.6f), CircleShape)
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (hasActiveGoogle) palette.emerald.copy(alpha = 0.22f)
-                                        else palette.accent.copy(alpha = 0.18f)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (!googleAccount.photoUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = googleAccount.photoUrl,
+                                    contentDescription = "Google Profile Photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .border(1.dp, palette.emerald.copy(alpha = 0.6f), CircleShape)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (hasActiveGoogle) palette.emerald.copy(alpha = 0.22f)
+                                            else palette.accent.copy(alpha = 0.18f)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (hasActiveGoogle) palette.emerald.copy(alpha = 0.55f)
+                                            else palette.accent.copy(alpha = 0.45f),
+                                            CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (googleAccount.isSignedIn && googleAccount.displayName.isNotBlank()) {
+                                            googleAccount.displayName.first().uppercase()
+                                        } else {
+                                            "G"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (hasActiveGoogle) palette.emerald else palette.accent
                                     )
-                                    .border(
-                                        1.dp,
-                                        if (hasActiveGoogle) palette.emerald.copy(alpha = 0.55f)
-                                        else palette.accent.copy(alpha = 0.45f),
-                                        CircleShape
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
+                                }
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (googleAccount.isSignedIn && googleAccount.displayName.isNotBlank()) {
-                                        googleAccount.displayName.first().uppercase()
-                                    } else {
-                                        "G"
+                                    text = when {
+                                        googleAccount.isSignedIn ->
+                                            googleAccount.displayName.ifBlank { "Google Account" }
+                                        googleAccount.isWebSessionSignedIn ->
+                                            "Google Account"
+                                        else ->
+                                            stringResource(R.string.sign_in_with_google)
                                     },
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (hasActiveGoogle) palette.emerald else palette.accent
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                Text(
+                                    text = when {
+                                        googleAccount.isSignedIn ->
+                                            googleAccount.email.ifBlank { "Signed in · Session saved" }
+                                        googleAccount.isWebSessionSignedIn ->
+                                            "Signed in · Session saved"
+                                        else ->
+                                            stringResource(R.string.google_account_sync_subtitle)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontSize = 11.sp
+                                )
+                            }
+
+                            if (googleAccount.isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                    strokeWidth = 2.dp,
+                                    color = palette.accent
+                                )
+                            } else if (hasActiveGoogle) {
+                                TextButton(
+                                    onClick = onGoogleSignOut,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("menu_google_signout_button")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.sign_out_label),
+                                        color = palette.amber,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            } else {
+                                Button(
+                                    onClick = {
+                                        onDismiss()
+                                        onGoogleSignIn()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = palette.accent,
+                                        contentColor = Color(0xFF050811)
+                                    ),
+                                    shape = RoundedCornerShape(50),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("menu_google_signin_button")
+                                ) {
+                                    Text(
+                                        text = "Sign in",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
 
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = when {
-                                    googleAccount.isSignedIn ->
-                                        googleAccount.displayName.ifBlank { "Google Account" }
-                                    googleAccount.isWebSessionSignedIn ->
-                                        "Google Account Active"
-                                    else ->
-                                        stringResource(R.string.sign_in_with_google)
-                                },
-                                style = MaterialTheme.typography.titleSmall,
-                                color = palette.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = when {
-                                    googleAccount.isSignedIn ->
-                                        googleAccount.email.ifBlank { "Signed in with Google" }
-                                    googleAccount.isWebSessionSignedIn ->
-                                        "Signed in across Google sites in DewLeaf"
-                                    else ->
-                                        stringResource(R.string.google_account_sync_subtitle)
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.textMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontSize = 11.sp
-                            )
-                        }
-
-                        if (googleAccount.isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
-                                strokeWidth = 2.dp,
-                                color = palette.accent
-                            )
-                        } else if (hasActiveGoogle) {
-                            TextButton(
-                                onClick = onGoogleSignOut,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("menu_google_signout_button")
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.sign_out_label),
-                                    color = palette.amber,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        } else {
-                            Button(
-                                onClick = {
-                                    onDismiss()
-                                    onGoogleSignIn()
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = palette.accent,
-                                    contentColor = Color(0xFF050811)
-                                ),
-                                shape = RoundedCornerShape(50),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("menu_google_signin_button")
-                            ) {
-                                Text(
-                                    text = "Sign in",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
+                        // Chrome-style quick Google account actions
+                        if (hasActiveGoogle) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                item {
+                                    GoogleActionChip(
+                                        label = "Manage Account",
+                                        onClick = {
+                                            onDismiss()
+                                            onOpenUrl(GOOGLE_MANAGE_ACCOUNT_URL)
+                                        }
+                                    )
+                                }
+                                item {
+                                    GoogleActionChip(
+                                        label = "Add / Switch",
+                                        onClick = {
+                                            onDismiss()
+                                            onOpenUrl(GOOGLE_ADD_ACCOUNT_URL)
+                                        }
+                                    )
+                                }
+                                item {
+                                    GoogleActionChip(
+                                        label = "Passwords",
+                                        onClick = {
+                                            onDismiss()
+                                            onOpenUrl(GOOGLE_PASSWORDS_URL)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -816,18 +902,56 @@ fun BrowserMenuSheet(
             }
 
             item(key = "menu_row_1") {
+                val proxySubtitle = when (proxyState.status) {
+                    ProxyStatus.CONNECTED -> "${proxyState.selectedRegion.label} · ${proxyState.latencyMs}ms"
+                    ProxyStatus.CONNECTING -> "Connecting…"
+                    ProxyStatus.ERROR -> "Retry"
+                    ProxyStatus.OFF -> "Off · Tap"
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     MenuTileButton(
-                        title = "Private Tab",
-                        subtitle = if (isIncognito) "Active" else "Off",
-                        icon = Icons.Filled.VisibilityOff,
-                        active = isIncognito,
-                        onClick = onToggleIncognito,
-                        modifier = Modifier.weight(1f)
+                        title = "Proxy / VPN",
+                        subtitle = proxySubtitle,
+                        icon = Icons.Filled.VpnKey,
+                        active = proxyState.status == ProxyStatus.CONNECTED || proxyState.status == ProxyStatus.CONNECTING,
+                        onClick = { onToggleProxy(proxyState.selectedRegion) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("menu_proxy_toggle_tile")
                     )
+                    MenuTileButton(
+                        title = "Ad Blocker",
+                        subtitle = if (settings.adBlockEnabled) {
+                            if (blockedAdsCount > 0) "On · $blockedAdsCount blocked" else "Active"
+                        } else "Off",
+                        icon = Icons.Filled.Shield,
+                        active = settings.adBlockEnabled,
+                        onClick = onToggleAdBlock,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("menu_adblock_toggle_tile")
+                    )
+                    MenuTileButton(
+                        title = stringResource(R.string.auto_hide_bar_title),
+                        subtitle = if (settings.autoHideBottomBar) "On" else "Off",
+                        icon = Icons.Filled.ViewAgenda,
+                        active = settings.autoHideBottomBar,
+                        onClick = onToggleAutoHideBar,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("menu_autohide_toggle_tile")
+                    )
+                }
+            }
+
+            item(key = "menu_row_2") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     MenuTileButton(
                         title = "Desktop Site",
                         subtitle = if (isDesktopSite) "Active" else "Off",
@@ -844,30 +968,6 @@ fun BrowserMenuSheet(
                         onClick = onToggleDayNight,
                         modifier = Modifier.weight(1f)
                     )
-                }
-            }
-
-            item(key = "menu_row_2") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    MenuTileButton(
-                        title = "AI Shield",
-                        subtitle = if (settings.aiShieldEnabled) "Active" else "Paused",
-                        icon = Icons.Filled.Shield,
-                        active = settings.aiShieldEnabled,
-                        onClick = onToggleAiShield,
-                        modifier = Modifier.weight(1f)
-                    )
-                    MenuTileButton(
-                        title = "Ad Blocker",
-                        subtitle = if (settings.adBlockEnabled) "Zero-Lag On" else "Off",
-                        icon = Icons.Filled.Public,
-                        active = settings.adBlockEnabled,
-                        onClick = onToggleAdBlock,
-                        modifier = Modifier.weight(1f)
-                    )
                     MenuTileButton(
                         title = "Find in Page",
                         subtitle = "Search text",
@@ -879,6 +979,184 @@ fun BrowserMenuSheet(
                         },
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+
+            item(key = "proxy_vpn_card") {
+                val isConnected = proxyState.status == ProxyStatus.CONNECTED
+                val isConnecting = proxyState.status == ProxyStatus.CONNECTING
+                LiquidGlassCard(
+                    borderTint = if (isConnected) palette.emerald.copy(alpha = 0.65f) else null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("proxy_vpn_controls_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.VpnKey,
+                                    contentDescription = null,
+                                    tint = if (isConnected) palette.emerald else palette.accent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = stringResource(R.string.proxy_vpn_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = palette.textPrimary
+                                    )
+                                    Text(
+                                        text = proxyState.statusMessage,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = when (proxyState.status) {
+                                            ProxyStatus.CONNECTED -> palette.emerald
+                                            ProxyStatus.ERROR -> Color(0xFFF59E0B)
+                                            ProxyStatus.CONNECTING -> palette.accent
+                                            ProxyStatus.OFF -> palette.textMuted
+                                        },
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (isConnecting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = palette.accent
+                                )
+                            } else {
+                                TextButton(
+                                    onClick = { onToggleProxy(proxyState.selectedRegion) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text(
+                                        text = if (isConnected) "Turn Off" else "Connect",
+                                        color = if (isConnected) Color(0xFFFB7185) else palette.emerald,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(ProxyRegion.entries) { region ->
+                                val selected = region == proxyState.selectedRegion
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(50))
+                                        .background(
+                                            if (selected) palette.accent.copy(alpha = 0.22f)
+                                            else palette.textPrimary.copy(alpha = 0.08f)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (selected) palette.accent else palette.glassBorder,
+                                            RoundedCornerShape(50)
+                                        )
+                                        .clickable {
+                                            onSelectProxyRegion(region)
+                                            if (isConnected) onToggleProxy(region)
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = region.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selected) palette.accent else palette.textSecondary
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = { showCustomProxyField = !showCustomProxyField },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Text(
+                                    text = if (showCustomProxyField) "Hide custom proxy" else "Custom proxy",
+                                    color = palette.textSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            TextButton(
+                                onClick = { BrowserProxyManager.openSystemVpnSettings(context) },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Text(
+                                    text = "System VPN",
+                                    color = palette.accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        if (showCustomProxyField) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = customProxyInput,
+                                    onValueChange = { customProxyInput = it },
+                                    singleLine = true,
+                                    placeholder = { Text("host:port or socks5://…", fontSize = 12.sp) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("custom_proxy_input")
+                                )
+                                Button(
+                                    onClick = {
+                                        if (customProxyInput.isNotBlank()) {
+                                            onConnectCustomProxy(customProxyInput)
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = palette.emerald,
+                                        contentColor = Color(0xFF050811)
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("connect_custom_proxy_button")
+                                ) {
+                                    Text("Use", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = stringResource(R.string.proxy_vpn_warning),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textMuted,
+                            fontSize = 10.5.sp,
+                            lineHeight = 14.sp
+                        )
+                    }
                 }
             }
 
@@ -1552,6 +1830,31 @@ private fun formatBytes(bytes: Long): String {
     val mb = kb / 1024.0
     if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
     return String.format(Locale.US, "%.2f GB", mb / 1024.0)
+}
+
+@Composable
+private fun GoogleActionChip(
+    label: String,
+    onClick: () -> Unit
+) {
+    val palette = LocalNoorGlassPalette.current
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(50))
+            .background(palette.textPrimary.copy(alpha = 0.08f))
+            .border(1.dp, palette.glassBorder, RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.textPrimary
+        )
+    }
 }
 
 private fun formatSpeed(bytesPerSec: Long): String {

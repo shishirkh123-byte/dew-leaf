@@ -112,4 +112,24 @@ class ExampleRobolectricTest {
             AppUpdateManager.extractApkDownloadUrlFromReleaseJson(releaseJson)
         )
     }
+
+    @Test
+    fun `proxy parser validates host and port cleanly and expanded ad block works`() {
+        val httpProxy = com.example.network.BrowserProxyManager.parseCustomProxy("45.12.34.56:8080")
+        assertEquals("http", httpProxy?.scheme)
+        assertEquals("45.12.34.56", httpProxy?.host)
+        assertEquals(8080, httpProxy?.port)
+
+        val socksProxy = com.example.network.BrowserProxyManager.parseCustomProxy("socks5://10.0.0.2:1080")
+        assertEquals("socks5", socksProxy?.scheme)
+        assertEquals("10.0.0.2", socksProxy?.host)
+        assertEquals(1080, socksProxy?.port)
+
+        assertEquals(null, com.example.network.BrowserProxyManager.parseCustomProxy("bad proxy input"))
+        assertEquals(null, com.example.network.BrowserProxyManager.parseCustomProxy("1.2.3.4:99999"))
+
+        assertTrue(ContentShieldEngine.shouldBlockResource(android.net.Uri.parse("https://www.highperformanceformat.com/abc/invoke.js"), adBlockEnabled = true))
+        assertTrue(ContentShieldEngine.shouldBlockResource(android.net.Uri.parse("https://example.org/assets/popunder.js"), adBlockEnabled = true))
+        assertFalse(ContentShieldEngine.shouldBlockResource(android.net.Uri.parse("https://example.org/files/app.apk"), adBlockEnabled = true))
+    }
 }

@@ -14,11 +14,16 @@ import com.example.data.local.BrowserRepository
 import com.example.data.local.BrowserSettings
 import com.example.data.local.HistoryEntity
 import com.example.download.ActiveDownloadItem
+import com.example.download.DownloadOpenResult
 import com.example.download.DownloadStatus
 import com.example.download.MultiChunkDownloader
 import com.example.namaz.NamazNotificationScheduler
 import com.example.namaz.NamazScheduleState
 import com.example.namaz.NamazTimeCalculator
+import com.example.network.BrowserProxyManager
+import com.example.network.ProxyRegion
+import com.example.network.ProxyState
+import com.example.network.ProxyStatus
 import com.example.security.GoogleAccountManager
 import com.example.security.GoogleAccountState
 import com.example.shield.AiPageShieldService
@@ -81,9 +86,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val downloader = MultiChunkDownloader(application, repository)
     private val aiShield = AiPageShieldService(application)
     private val googleAccountManager = GoogleAccountManager(application)
+    private val proxyManager = BrowserProxyManager(application)
 
     val googleAccount: StateFlow<GoogleAccountState> = googleAccountManager.state
-    val isAiShieldAvailable: Boolean get() = aiShield.isConfigured()
+    val proxyState: StateFlow<ProxyState> = proxyManager.state
+    val isAiShieldAvailable: Boolean get() = false
+
+    private val _blockedAdsCount = MutableStateFlow(ContentShieldEngine.getBlockedAdsCount())
+    val blockedAdsCount: StateFlow<Int> = _blockedAdsCount.asStateFlow()
 
     val settings: StateFlow<BrowserSettings> = preferences.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BrowserSettings())
@@ -239,6 +249,50 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun selectProxyRegion(region: ProxyRegion) {
+        proxyManager.selectRegion(region)
+    }
+
+    fun toggleProxyConnection(region: ProxyRegion = proxyState.value.selectedRegion) {
+        val current = proxyState.value
+        viewModelScope.launch {
+            if (current.status == ProxyStatus.CONNECTED || current.status == ProxyStatus.CONNECTING) {
+                proxyManager.disconnect()
+                showToast("Proxy OFF · Direct connection")
+            } else {
+                showToast("Connecting ${region.label} proxy…")
+                val result = proxyManager.connectRegion(region)
+                result.onSuccess { candidate ->
+                    showToast("Proxy ON: ${region.label} (${candidate.latencyMs}ms)")
+                }.onFailure { err ->
+                    showToast(err.message ?: "No free proxy responded")
+                }
+            }
+        }
+    }
+
+    fun connectCustomProxy(rawInput: String) {
+        viewModelScope.launch {
+            val result = proxyManager.connectCustomProxy(rawInput)
+            result.onSuccess { candidate ->
+                showToast("Custom proxy ON: ${candidate.display} (${candidate.latencyMs}ms)")
+            }.onFailure { err ->
+                showToast(err.message ?: "Custom proxy failed")
+            }
+        }
+    }
+
+    fun disconnectProxy() {
+        viewModelScope.launch {
+            proxyManager.disconnect()
+            showToast("Proxy OFF · Direct connection")
+        }
+    }
+
+    fun onResourceBlocked() {
+        _blockedAdsCount.value = ContentShieldEngine.incrementBlockedAds()
+    }
+
     fun getCurrentQuote(index: Int): PeacefulQuote =
         UpliftingQuotes.items[index % UpliftingQuotes.items.size]
 
@@ -264,7 +318,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (cleanUrl.isBlank()) return
 
         if (ContentShieldEngine.isStrictlyAdultUrl(cleanUrl)) {
-            val targetId = if (inNewTab) createNewTab(openHome = false) else _activeTabId.value
+            val targetId = if (inNewTab) createNewTab(openHome = false, initialUrl = cleanUrl) else _activeTabId.value
             updateTab(targetId) {
                 it.copy(
                     url = cleanUrl,
@@ -280,7 +334,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
-        val targetId = if (inNewTab) createNewTab(openHome = false) else _activeTabId.value
+        val targetId = if (inNewTab) createNewTab(openHome = false, initialUrl = cleanUrl) else _activeTabId.value
         inspectedUrlsByTab.remove(targetId)
         _aiStatusMessage.value = null
         // Pre-resolve target host DNS asynchronously so TLS/TCP connect starts immediately
@@ -359,12 +413,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun createNewTab(incognito: Boolean = false, openHome: Boolean = true): String {
-        val newTab = BrowserTab(isIncognito = incognito)
+    fun createNewTab(openHome: Boolean = true, initialUrl: String = ""): String {
+        val newTab = BrowserTab(url = initialUrl, isIncognito = false)
         _tabs.update { it + newTab }
         _activeTabId.value = newTab.id
-        if (openHome) {
+        if (openHome && initialUrl.isBlank()) {
             _urlBarText.value = ""
+        } else if (initialUrl.isNotBlank()) {
+            _urlBarText.value = initialUrl
         }
         return newTab.id
     }
@@ -405,11 +461,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun toggleIncognitoOnNewOrCurrentTab() {
-        val active = getActiveTab()
-        val nextIncognito = !active.isIncognito
-        updateTab(active.id) { it.copy(isIncognito = nextIncognito) }
-        showToast(if (nextIncognito) "Private Tab ON" else "Private Tab OFF")
+    fun closeAllTabs() {
+        _tabs.value.forEach { tab ->
+            inspectionJobs[tab.id]?.cancel()
+            inspectedUrlsByTab.remove(tab.id)
+            progressByTab.remove(tab.id)
+            _webViewCommands.tryEmit(WebViewCommand.DisposeTab(tab.id))
+        }
+        val fresh = BrowserTab()
+        _tabs.value = listOf(fresh)
+        _activeTabId.value = fresh.id
+        _activeLoadingProgress.value = 0
+        _urlBarText.value = ""
+        showToast("All tabs closed")
     }
 
     fun toggleDesktopSite() {
@@ -442,6 +506,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val next = !settings.value.adBlockEnabled
             preferences.setAdBlockEnabled(next)
             showToast(if (next) "Ad Blocker ON" else "Ad Blocker OFF")
+        }
+    }
+
+    fun toggleAutoHideBottomBar() {
+        viewModelScope.launch {
+            val next = !settings.value.autoHideBottomBar
+            preferences.setAutoHideBottomBar(next)
+            showToast(if (next) "Auto-hide Bar ON" else "Bottom Bar Always Visible")
         }
     }
 
@@ -659,9 +731,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun openDownloadedFile(item: ActiveDownloadItem) {
         viewModelScope.launch {
-            val opened = downloader.openDownloadedFileAsync(item)
-            if (!opened) {
-                showToast("Saved in device Downloads/${item.filename}")
+            when (downloader.openDownloadedFileAsync(item)) {
+                DownloadOpenResult.OPENED -> Unit
+                DownloadOpenResult.APK_OPENED_FILES ->
+                    showToast("Tap ${item.filename} inside Downloads to install")
+                DownloadOpenResult.OPENED_FOLDER ->
+                    showToast("Saved in Download/${item.filename}")
+                DownloadOpenResult.FAILED ->
+                    showToast("Saved in device Download/${item.filename}")
             }
         }
     }
@@ -819,9 +896,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 val finished = finishedList.firstOrNull { it.id == started.id }
                 if (finished != null && finished.status == DownloadStatus.COMPLETED) {
                     _updateCheckStatus.value = "DewLeaf v${update.versionName} ready — tap Install"
-                    val opened = downloader.openDownloadedFileAsync(finished)
-                    if (!opened) {
-                        showToast("Saved to Downloads — tap ${finished.filename} to install")
+                    val openResult = downloader.openDownloadedFileAsync(finished)
+                    if (openResult != DownloadOpenResult.OPENED) {
+                        showToast("Saved in Download/${finished.filename} — tap it in My Files to install")
                     }
                 }
             }.onFailure { err ->

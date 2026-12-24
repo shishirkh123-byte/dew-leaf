@@ -24,6 +24,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -84,6 +86,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.download.DownloadStatus
+import com.example.network.ProxyStatus
 import com.example.security.configureAppCheck
 import com.example.ui.BrowserViewModel
 import com.example.ui.WebViewCommand
@@ -92,6 +95,7 @@ import com.example.ui.components.BrowserFloatingDock
 import com.example.ui.components.BrowserMenuSheet
 import com.example.ui.components.BrowserWebViewStage
 import com.example.ui.components.DownloadsBottomSheet
+import com.example.ui.components.FloatingDockRestoreButton
 import com.example.ui.components.HistoryLayerScreen
 import com.example.ui.components.HomeOverlayScreen
 import com.example.ui.components.LiquidGlassCard
@@ -197,6 +201,8 @@ fun NoorBrowserApp(
     val updateCheckStatus by viewModel.updateCheckStatus.collectAsStateWithLifecycle()
     val shouldPromptNotificationPermission by viewModel.shouldPromptNotificationPermission.collectAsStateWithLifecycle()
     val googleAccount by viewModel.googleAccount.collectAsStateWithLifecycle()
+    val proxyState by viewModel.proxyState.collectAsStateWithLifecycle()
+    val blockedAdsCount by viewModel.blockedAdsCount.collectAsStateWithLifecycle()
 
     val activeTab = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
     val isHome = activeTab.url.isBlank() && !activeTab.isBlockedPage
@@ -210,6 +216,7 @@ fun NoorBrowserApp(
     var showTabsSheet by rememberSaveable { mutableStateOf(false) }
     var showMenuSheet by rememberSaveable { mutableStateOf(false) }
     var showHistoryLayer by rememberSaveable { mutableStateOf(false) }
+    var isDockExpanded by rememberSaveable { mutableStateOf(false) }
     var pendingNotificationPurpose by rememberSaveable { mutableStateOf("namaz") }
     var fullscreenVideoView by remember { mutableStateOf<View?>(null) }
     var fullscreenVideoCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
@@ -286,14 +293,17 @@ fun NoorBrowserApp(
             onGoogleCookiesUpdated = {
                 viewModel.refreshGoogleSession()
             },
+            onResourceBlocked = {
+                viewModel.onResourceBlocked()
+            },
             onRendererCrashed = { crashedTabId ->
                 viewModel.recoverFromRendererCrash(crashedTabId)
             }
         )
     }
     webViewCallbacks.adBlockEnabled = settings.adBlockEnabled
-    webViewCallbacks.aiShieldEnabled = settings.aiShieldEnabled
-    webViewCallbacks.canRunAiInspection = settings.aiShieldEnabled && viewModel.isAiShieldAvailable
+    webViewCallbacks.aiShieldEnabled = false
+    webViewCallbacks.canRunAiInspection = false
 
     DisposableEffect(Unit) {
         onDispose {
@@ -400,6 +410,27 @@ fun NoorBrowserApp(
         }
     }
 
+    // Auto-hide the bottom bar when entering a website if enabled
+    LaunchedEffect(isHome, settings.autoHideBottomBar, activeTab.id) {
+        if (!isHome && settings.autoHideBottomBar) {
+            isDockExpanded = false
+        }
+    }
+
+    val performSmartBack = remember(viewModel, webViewPoolHolder, activeTab.id) {
+        {
+            val wv = webViewPoolHolder.pool[activeTab.id]
+            if (wv != null && wv.canGoBack()) {
+                wv.goBack()
+            } else if (activeTab.canGoBack) {
+                viewModel.navigateBack()
+            } else {
+                webViewPoolHolder.requestedUrlByTab.remove(activeTab.id)
+                viewModel.goHome()
+            }
+        }
+    }
+
     val hasPopupOpen = webViewPoolHolder.activePopupWebView != null
     BackHandler(enabled = fullscreenVideoView != null || hasPopupOpen || showHistoryLayer || !isHome || showDownloadsSheet || showTabsSheet || showMenuSheet || showFindBar) {
         when {
@@ -415,13 +446,13 @@ fun NoorBrowserApp(
             showTabsSheet -> showTabsSheet = false
             showMenuSheet -> showMenuSheet = false
             showFindBar -> viewModel.toggleFindBar()
-            !isHome -> viewModel.navigateBack()
+            !isHome -> performSmartBack()
         }
     }
 
     NoorBrowserTheme(
         isNight = settings.isNightScene,
-        isIncognito = activeTab.isIncognito
+        isIncognito = false
     ) {
         val palette = LocalNoorGlassPalette.current
         val showNatureBackdrop = isHome || activeTab.isBlockedPage
@@ -459,11 +490,21 @@ fun NoorBrowserApp(
             }
         }
 
-        val onGoHome = remember(viewModel) { { viewModel.goHome() } }
+        val onGoHome = remember(viewModel, webViewPoolHolder, activeTab.id) {
+            {
+                webViewPoolHolder.requestedUrlByTab.remove(activeTab.id)
+                viewModel.goHome()
+            }
+        }
         val onToggleDayNight = remember(viewModel) { { viewModel.toggleDayNightScene() } }
         val onCycleQuote = remember(viewModel) { { viewModel.cycleQuote() } }
         val onFocusUrlBar = remember(urlFocusRequester) { { urlFocusRequester.requestFocus() } }
-        val onNavigateUrl = remember(viewModel) { { url: String -> viewModel.navigateTo(url) } }
+        val onNavigateUrl = remember(viewModel) {
+            { url: String ->
+                if (settings.autoHideBottomBar) isDockExpanded = false
+                viewModel.navigateTo(url)
+            }
+        }
         val onOpenDownloads = remember { { showDownloadsSheet = true } }
         val onOpenTabs = remember { { showTabsSheet = true } }
         val onOpenMenu = remember { { showMenuSheet = true } }
@@ -473,10 +514,24 @@ fun NoorBrowserApp(
         val onDismissHistory = remember { { showHistoryLayer = false } }
         val onOpenHistory = remember { { showHistoryLayer = true } }
         val onUrlChange = remember(viewModel) { { text: String -> viewModel.onUrlBarTextChanged(text) } }
-        val onSubmitUrl = remember(viewModel) { { viewModel.submitUrlOrSearch(viewModel.urlBarText.value) } }
+        val onSubmitUrl = remember(viewModel, settings.autoHideBottomBar) {
+            {
+                if (settings.autoHideBottomBar) isDockExpanded = false
+                viewModel.submitUrlOrSearch(viewModel.urlBarText.value)
+            }
+        }
         val onReload = remember(viewModel) { { viewModel.reloadCurrentTab() } }
-        val onBack = remember(viewModel) { { viewModel.navigateBack() } }
-        val onForward = remember(viewModel) { { viewModel.navigateForward() } }
+        val onBack = performSmartBack
+        val onForward = remember(viewModel, webViewPoolHolder, activeTab.id) {
+            {
+                val wv = webViewPoolHolder.pool[activeTab.id]
+                if (wv != null && wv.canGoForward()) {
+                    wv.goForward()
+                } else {
+                    viewModel.navigateForward()
+                }
+            }
+        }
         val onBookmarkClick = remember(viewModel) { { viewModel.bookmarkCurrentPage() } }
         val onFindQueryChange = remember(viewModel) { { q: String -> viewModel.updateFindQuery(q) } }
         val onFindNext = remember(viewModel) { { fwd: Boolean -> viewModel.findNext(fwd) } }
@@ -539,7 +594,6 @@ fun NoorBrowserApp(
                         if (isHome) {
                             val hostActivity = context as? Activity
                             TopBrowserHeader(
-                                isIncognito = activeTab.isIncognito,
                                 isNight = settings.isNightScene,
                                 googleAccount = googleAccount,
                                 onHomeClick = onGoHome,
@@ -581,29 +635,51 @@ fun NoorBrowserApp(
                     }
                 }
 
-                BrowserFloatingDock(
-                    urlText = urlBarText,
-                    canGoBack = activeTab.canGoBack,
-                    canGoForward = activeTab.canGoForward,
-                    isHome = isHome,
+                val showDock = isHome || !settings.autoHideBottomBar || isDockExpanded || showFindBar
+                if (showDock) {
+                    val liveWv = webViewPoolHolder.pool[activeTab.id]
+                    BrowserFloatingDock(
+                        urlText = urlBarText,
+                        canGoBack = (liveWv?.canGoBack() == true) || activeTab.canGoBack,
+                        canGoForward = (liveWv?.canGoForward() == true) || activeTab.canGoForward,
+                        isHome = isHome,
+                        tabCount = tabs.size,
+                        hasActiveDownloads = hasActiveDownloads,
+                        showFindBar = showFindBar,
+                        findQuery = findQuery,
+                        showCollapseButton = !isHome && settings.autoHideBottomBar && !showFindBar,
+                        urlFocusRequester = urlFocusRequester,
+                        onUrlChange = onUrlChange,
+                        onSubmitUrl = onSubmitUrl,
+                        onReload = onReload,
+                        onBack = onBack,
+                        onForward = onForward,
+                        onHome = onGoHome,
+                        onOpenDownloads = onOpenDownloads,
+                        onOpenTabs = onOpenTabs,
+                        onOpenMenu = onOpenMenu,
+                        onBookmarkClick = onBookmarkClick,
+                        onCollapseDock = { isDockExpanded = false },
+                        onFindQueryChange = onFindQueryChange,
+                        onFindNext = onFindNext,
+                        onCloseFindBar = onCloseFindBar
+                    )
+                }
+            }
+
+            // 2b. Single Tiny Restore Button when bottom bar auto-hides on websites
+            val showRestorePill = !isHome && settings.autoHideBottomBar && !isDockExpanded && !showFindBar && fullscreenVideoView == null
+            AnimatedVisibility(
+                visible = showRestorePill,
+                enter = fadeIn() + slideInVertically { it / 2 },
+                exit = fadeOut() + slideOutVertically { it / 2 },
+                modifier = Modifier.align(Alignment.BottomEnd)
+            ) {
+                FloatingDockRestoreButton(
                     tabCount = tabs.size,
                     hasActiveDownloads = hasActiveDownloads,
-                    showFindBar = showFindBar,
-                    findQuery = findQuery,
-                    urlFocusRequester = urlFocusRequester,
-                    onUrlChange = onUrlChange,
-                    onSubmitUrl = onSubmitUrl,
-                    onReload = onReload,
-                    onBack = onBack,
-                    onForward = onForward,
-                    onHome = onGoHome,
-                    onOpenDownloads = onOpenDownloads,
-                    onOpenTabs = onOpenTabs,
-                    onOpenMenu = onOpenMenu,
-                    onBookmarkClick = onBookmarkClick,
-                    onFindQueryChange = onFindQueryChange,
-                    onFindNext = onFindNext,
-                    onCloseFindBar = onCloseFindBar
+                    isProxyActive = proxyState.status == ProxyStatus.CONNECTED,
+                    onClick = { isDockExpanded = true }
                 )
             }
 
@@ -669,8 +745,12 @@ fun NoorBrowserApp(
                     showTabsSheet = false
                 },
                 onCloseTab = { viewModel.closeTab(it) },
-                onNewTab = { incognito ->
-                    viewModel.createNewTab(incognito = incognito)
+                onCloseAllTabs = {
+                    viewModel.closeAllTabs()
+                    showTabsSheet = false
+                },
+                onNewTab = {
+                    viewModel.createNewTab()
                     showTabsSheet = false
                 },
                 onDismiss = onDismissTabs
@@ -679,8 +759,9 @@ fun NoorBrowserApp(
             BrowserMenuSheet(
                 visible = showMenuSheet,
                 settings = settings,
-                isIncognito = activeTab.isIncognito,
                 isDesktopSite = isDesktopSite,
+                blockedAdsCount = blockedAdsCount,
+                proxyState = proxyState,
                 isCheckingUpdate = isCheckingUpdate,
                 updateCheckStatus = updateCheckStatus,
                 availableUpdate = availableUpdate,
@@ -689,13 +770,18 @@ fun NoorBrowserApp(
                 googleAccount = googleAccount,
                 onGoogleSignIn = { viewModel.signInWithGoogle(context as? Activity) },
                 onGoogleSignOut = { viewModel.signOutGoogle() },
-                onToggleIncognito = { viewModel.toggleIncognitoOnNewOrCurrentTab() },
+                onSelectProxyRegion = { region -> viewModel.selectProxyRegion(region) },
+                onToggleProxy = { region -> viewModel.toggleProxyConnection(region) },
+                onConnectCustomProxy = { raw -> viewModel.connectCustomProxy(raw) },
                 onToggleDesktopSite = { viewModel.toggleDesktopSite() },
                 onToggleDayNight = onToggleDayNight,
-                onToggleAiShield = { viewModel.toggleAiShield() },
                 onToggleAdBlock = { viewModel.toggleAdBlock() },
+                onToggleAutoHideBar = { viewModel.toggleAutoHideBottomBar() },
                 onToggleNamazNotifs = { viewModel.toggleNamazNotifications() },
-                onOpenFindInPage = onCloseFindBar,
+                onOpenFindInPage = {
+                    isDockExpanded = true
+                    onCloseFindBar()
+                },
                 onOpenHistoryLayer = onOpenHistory,
                 onSelectCity = { viewModel.selectNamazCity(it) },
                 onOpenUrl = onNavigateUrl,
@@ -803,7 +889,6 @@ fun NoorBrowserApp(
 
 @Composable
 private fun TopBrowserHeader(
-    isIncognito: Boolean,
     isNight: Boolean,
     googleAccount: GoogleAccountState,
     onHomeClick: () -> Unit,
@@ -840,10 +925,10 @@ private fun TopBrowserHeader(
                             .clip(CircleShape)
                     )
                     Text(
-                        text = if (isIncognito) "DewLeaf Private" else "DewLeaf",
+                        text = "DewLeaf",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isIncognito) palette.accent else palette.textPrimary,
+                        color = palette.textPrimary,
                         modifier = Modifier.padding(end = 6.dp)
                     )
                 }

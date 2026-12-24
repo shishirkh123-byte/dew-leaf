@@ -18,6 +18,12 @@
     <string name="ai_shield_blocked_subtitle">This page was blocked because it contains strictly restricted adult content.</string>
     <string name="go_home_button">Return to Home</string>
     <string name="sign_in_with_google">Sign in with Google</string>
-    <string name="google_account_sync_subtitle">Sign in for Chrome-style Google session across sites</string>
+    <string name="google_account_sync_subtitle">Save logins across Google sites just like Chrome</string>
     <string name="sign_out_label">Sign out</string>
+    <string name="proxy_vpn_title">Proxy / VPN</string>
+    <string name="proxy_vpn_subtitle">Route WebView traffic through a real proxy to bypass ISP blocks</string>
+    <string name="proxy_vpn_warning">Free public proxies can be slower and unencrypted between exit node and HTTP sites. Pause before sensitive logins, or use a system VPN app for full encryption.</string>
+    <string name="auto_hide_bar_title">Auto-hide Bar</string>
+    <string name="expand_toolbar_cd">Show browser controls</string>
+    <string name="collapse_toolbar_cd">Hide browser controls</string>
 </resources>

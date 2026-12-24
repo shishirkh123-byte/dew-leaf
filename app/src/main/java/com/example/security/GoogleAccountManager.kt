@@ -28,8 +28,13 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 private const val TAG = "GoogleAccountMgr"
-private const val GOOGLE_SIGNIN_WEB_URL =
+const val GOOGLE_SIGNIN_WEB_URL =
     "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fwww.google.com"
+const val GOOGLE_MANAGE_ACCOUNT_URL = "https://myaccount.google.com"
+const val GOOGLE_ADD_ACCOUNT_URL =
+    "https://accounts.google.com/AddSession?continue=https%3A%2F%2Fwww.google.com"
+const val GOOGLE_PASSWORDS_URL = "https://passwords.google.com"
+const val GOOGLE_LOGOUT_URL = "https://accounts.google.com/Logout"
 
 data class GoogleAccountState(
     val isSignedIn: Boolean = false,

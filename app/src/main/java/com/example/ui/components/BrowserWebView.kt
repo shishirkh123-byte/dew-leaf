@@ -112,6 +112,7 @@ class WebViewHostCallbacks(
         cb.onReceiveValue(null)
     },
     var onGoogleCookiesUpdated: () -> Unit = {},
+    var onResourceBlocked: () -> Unit = {},
     var onRendererCrashed: (String) -> Unit = {}
 )
 
@@ -205,7 +206,7 @@ class PooledWebViewHolder(
             (existing.parent as? ViewGroup)?.removeView(existing)
             existing.onResume()
             markActiveTabPriority(tab.id)
-            if (tab.url.isNotBlank() && requestedUrlByTab[tab.id] != tab.url) {
+            if (tab.url.isNotBlank() && existing.url != tab.url && requestedUrlByTab[tab.id] != tab.url) {
                 requestedUrlByTab[tab.id] = tab.url
                 existing.loadUrl(tab.url)
             }
@@ -324,13 +325,13 @@ class PooledWebViewHolder(
         isDesktopSite: Boolean,
         callbacks: WebViewHostCallbacks
     ) {
-        CookieManager.getInstance().setAcceptCookie(!tab.isIncognito)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, !tab.isIncognito)
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
         webView.settings.apply {
-            domStorageEnabled = !tab.isIncognito
-            databaseEnabled = !tab.isIncognito
-            cacheMode = if (tab.isIncognito) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
+            domStorageEnabled = true
+            databaseEnabled = true
+            cacheMode = WebSettings.LOAD_DEFAULT
             loadWithOverviewMode = isDesktopSite
             userAgentString = if (isDesktopSite) DESKTOP_USER_AGENT else defaultUserAgent
         }
@@ -434,10 +435,10 @@ class PooledWebViewHolder(
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                 closePopupWindow()
                 val popupWebView = createRawWebView(webView.context.applicationContext, isDesktopSite).apply {
-                    CookieManager.getInstance().setAcceptCookie(!tab.isIncognito)
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, !tab.isIncognito)
-                    settings.domStorageEnabled = !tab.isIncognito
-                    settings.databaseEnabled = !tab.isIncognito
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                    settings.domStorageEnabled = true
+                    settings.databaseEnabled = true
                     settings.userAgentString = if (isDesktopSite) DESKTOP_USER_AGENT else defaultUserAgent
 
                     webChromeClient = object : WebChromeClient() {
@@ -511,6 +512,7 @@ class PooledWebViewHolder(
             ): WebResourceResponse? {
                 val reqUri = request?.url ?: return null
                 if (ContentShieldEngine.shouldBlockResource(reqUri, callbacks.adBlockEnabled)) {
+                    callbacks.onResourceBlocked()
                     return ContentShieldEngine.emptyBlockedResponse()
                 }
                 return super.shouldInterceptRequest(view, request)
@@ -558,6 +560,21 @@ class PooledWebViewHolder(
                 return true
             }
 
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                val safeUrl = url.orEmpty()
+                if (safeUrl.isNotBlank() && safeUrl != "about:blank") {
+                    requestedUrlByTab[tab.id] = safeUrl
+                    callbacks.onMetadataUpdate(
+                        tab.id,
+                        safeUrl,
+                        view?.title.orEmpty(),
+                        view?.canGoBack() == true,
+                        view?.canGoForward() == true
+                    )
+                }
+            }
+
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
                 val safeUrl = url.orEmpty()
@@ -595,24 +612,6 @@ class PooledWebViewHolder(
                     view?.canGoBack() == true,
                     view?.canGoForward() == true
                 )
-
-                if (callbacks.aiShieldEnabled && callbacks.canRunAiInspection && view != null) {
-                    if (ContentShieldEngine.isTrustedFastHost(safeUrl)) {
-                        callbacks.onInspectDom(tab.id, safeUrl, "{}", null)
-                    } else {
-                        // Defer DOM + GPU PixelCopy inspection until post-load hydration/scrolling/video settles
-                        view.postDelayed({
-                            if (view.isAttachedToWindow && view.url == safeUrl) {
-                                view.evaluateJavascript(ContentShieldEngine.EXTRACT_PAGE_INSPECTION_JS) { rawJson ->
-                                    val cleanedJson = unescapeEvaluateJsJson(rawJson)
-                                    captureViewportAsync(view) { snapshot ->
-                                        callbacks.onInspectDom(tab.id, safeUrl, cleanedJson, snapshot)
-                                    }
-                                }
-                            }
-                        }, 550L)
-                    }
-                }
             }
         }
     }

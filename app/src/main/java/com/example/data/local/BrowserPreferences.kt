@@ -15,8 +15,9 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 
 data class BrowserSettings(
     val isNightScene: Boolean = true,
-    val aiShieldEnabled: Boolean = true,
+    val aiShieldEnabled: Boolean = false,
     val adBlockEnabled: Boolean = true,
+    val autoHideBottomBar: Boolean = true,
     val namazNotificationsEnabled: Boolean = true,
     val selectedCityIndex: Int = 0,
     val updateFeedUrl: String = "",
@@ -29,6 +30,7 @@ class BrowserPreferences(private val context: Context) {
         val NIGHT_SCENE = booleanPreferencesKey("night_scene")
         val AI_SHIELD = booleanPreferencesKey("ai_shield")
         val AD_BLOCK = booleanPreferencesKey("ad_block")
+        val AUTO_HIDE_BAR = booleanPreferencesKey("auto_hide_bottom_bar")
         val NAMAZ_NOTIFS = booleanPreferencesKey("namaz_notifs")
         val CITY_INDEX = intPreferencesKey("city_index")
         val UPDATE_FEED_URL = stringPreferencesKey("update_feed_url")
@@ -39,8 +41,9 @@ class BrowserPreferences(private val context: Context) {
     val settings: Flow<BrowserSettings> = context.dataStore.data.map { prefs ->
         BrowserSettings(
             isNightScene = prefs[Keys.NIGHT_SCENE] ?: true,
-            aiShieldEnabled = prefs[Keys.AI_SHIELD] ?: true,
+            aiShieldEnabled = false,
             adBlockEnabled = prefs[Keys.AD_BLOCK] ?: true,
+            autoHideBottomBar = prefs[Keys.AUTO_HIDE_BAR] ?: true,
             namazNotificationsEnabled = prefs[Keys.NAMAZ_NOTIFS] ?: true,
             selectedCityIndex = prefs[Keys.CITY_INDEX] ?: 0,
             updateFeedUrl = prefs[Keys.UPDATE_FEED_URL] ?: "",
@@ -59,6 +62,10 @@ class BrowserPreferences(private val context: Context) {
 
     suspend fun setAdBlockEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AD_BLOCK] = enabled }
+    }
+
+    suspend fun setAutoHideBottomBar(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_HIDE_BAR] = enabled }
     }
 
     suspend fun setNamazNotificationsEnabled(enabled: Boolean) {

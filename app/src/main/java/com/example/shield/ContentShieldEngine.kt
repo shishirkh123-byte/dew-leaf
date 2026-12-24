@@ -3,8 +3,19 @@ package com.example.shield
 import android.net.Uri
 import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicInteger
 
 object ContentShieldEngine {
+
+    private val blockedAdsCounter = AtomicInteger(0)
+
+    fun getBlockedAdsCount(): Int = blockedAdsCounter.get()
+
+    fun incrementBlockedAds(): Int = blockedAdsCounter.incrementAndGet()
+
+    fun resetBlockedAdsCount() {
+        blockedAdsCounter.set(0)
+    }
 
     // Explicit file-host, CDN, open-source, video stream, and app download domains that must NEVER be falsely blocked.
     private val downloadSafeHostAllowlist = setOf(
@@ -65,7 +76,7 @@ object ContentShieldEngine {
         "porn", "hentai", "xvideos", "xnxx", "xxx-video", "sex-tape", "nsfw-"
     )
 
-    // Known intrusive ad & tracker hosts blocked at network level with zero lag.
+    // Known intrusive ad, popunder, redirect & tracker hosts blocked at network level with zero lag.
     private val adTrackerHosts = setOf(
         "doubleclick.net",
         "googlesyndication.com",
@@ -85,16 +96,51 @@ object ContentShieldEngine {
         "popads.net",
         "popcash.net",
         "propellerads.com",
+        "propellerclick.com",
         "exoclick.com",
+        "exosrv.com",
         "juicyads.com",
         "trafficjunky.net",
         "trafficfactory.biz",
+        "trafficstars.com",
         "adsterra.com",
+        "highperformanceformat.com",
+        "highperformancedformats.com",
+        "profitablegatecpm.com",
+        "effectivegatecpm.com",
+        "profitableratecpm.com",
+        "hilltopads.com",
+        "hilltopads.net",
+        "clickadu.com",
+        "monetag.com",
+        "admaven.com",
+        "ad-maven.com",
+        "adcash.com",
+        "galaksion.com",
+        "evadav.com",
+        "richpush.co",
+        "richads.com",
+        "bidvertiser.com",
+        "infolinks.com",
+        "yllix.com",
+        "a-ads.com",
+        "tsyndicate.com",
+        "realsrv.com",
+        "pushground.com",
+        "clickaine.com",
+        "adspyglass.com",
+        "onclickalgo.com",
+        "onclickmega.com",
+        "onclkds.com",
+        "alwingulla.com",
+        "acscdn.com",
+        "dolohen.com",
         "taboola.com",
         "outbrain.com",
         "mgid.com",
         "revcontent.com",
         "criteo.com",
+        "criteo.net",
         "pubmatic.com",
         "rubiconproject.com",
         "openx.net",
@@ -123,7 +169,27 @@ object ContentShieldEngine {
         "indexexchange.com",
         "onetag-sys.com",
         "id5-sync.com",
-        "nr-data.net"
+        "nr-data.net",
+        "mc.yandex.ru",
+        "bat.bing.com",
+        "clarity.ms",
+        "ads-twitter.com",
+        "analytics.tiktok.com",
+        "adcolony.com",
+        "unityads.unity3d.com",
+        "vungle.com",
+        "applovin.com"
+    )
+
+    private val adPathPatterns = arrayOf(
+        "/pagead/",
+        "/adsbygoogle",
+        "/prebid",
+        "/popunder",
+        "/interstitial",
+        "/gpt/pubads",
+        "/adserver/",
+        "/banner_ad"
     )
 
     // Trusted high-performance web apps & sites that bypass heavy AI DOM/PixelCopy scans so GPU/FPS stays maximal.
@@ -211,6 +277,11 @@ object ContentShieldEngine {
         if (lowerPath.isNotEmpty()) {
             for (ext in downloadFileExtensions) {
                 if (lowerPath.endsWith(ext)) return false
+            }
+            if (adBlockEnabled) {
+                for (pattern in adPathPatterns) {
+                    if (lowerPath.contains(pattern)) return true
+                }
             }
         }
 
@@ -319,13 +390,26 @@ object ContentShieldEngine {
                 iframe[src*="exoclick"],
                 iframe[src*="juicyads"],
                 iframe[src*="popads"],
+                iframe[src*="adsterra"],
+                iframe[src*="propellerads"],
+                iframe[src*="highperformanceformat"],
+                iframe[src*="realsrv"],
+                iframe[src*="trafficstars"],
+                a[href*="doubleclick.net"],
+                a[href*="popads.net"],
                 div[id^="div-gpt-ad"],
+                div[id*="popunder"],
+                div[class*="adsbygoogle"],
                 div[class*="ad-banner"]:not([class*="download"]):not([class*="upload"]),
+                div[class*="ad-container"]:not([class*="download"]):not([class*="upload"]),
+                div[class*="ad-wrapper"]:not([class*="download"]):not([class*="upload"]),
+                div[class*="ad-slot"]:not([class*="download"]):not([class*="upload"]),
                 div[class*="popup-ad"],
                 div[class*="sticky-ad"] {
                     display: none !important;
                     visibility: hidden !important;
                     height: 0 !important;
+                    max-height: 0 !important;
                     pointer-events: none !important;
                 }
                 .noor-ai-blackout {

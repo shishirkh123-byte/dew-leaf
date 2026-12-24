@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
@@ -55,6 +57,61 @@ import com.example.R
 import com.example.ui.theme.LocalNoorGlassPalette
 
 @Composable
+fun FloatingDockRestoreButton(
+    tabCount: Int,
+    hasActiveDownloads: Boolean,
+    isProxyActive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalNoorGlassPalette.current
+    Box(
+        modifier = modifier
+            .navigationBarsPadding()
+            .padding(end = 10.dp, bottom = 10.dp)
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag("restore_bottom_dock_button"),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(palette.glassSheet.copy(alpha = 0.88f))
+                .border(
+                    width = 1.dp,
+                    color = when {
+                        isProxyActive -> palette.emerald.copy(alpha = 0.75f)
+                        hasActiveDownloads -> palette.accent.copy(alpha = 0.75f)
+                        else -> palette.glassBorder
+                    },
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowUp,
+                contentDescription = stringResource(R.string.expand_toolbar_cd),
+                tint = if (isProxyActive) palette.emerald else palette.textPrimary,
+                modifier = Modifier.size(20.dp)
+            )
+            if (hasActiveDownloads) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 6.dp, end = 6.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(palette.accent)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun BrowserFloatingDock(
     urlText: String,
     canGoBack: Boolean,
@@ -64,6 +121,7 @@ fun BrowserFloatingDock(
     hasActiveDownloads: Boolean,
     showFindBar: Boolean,
     findQuery: String,
+    showCollapseButton: Boolean = false,
     urlFocusRequester: FocusRequester,
     onUrlChange: (String) -> Unit,
     onSubmitUrl: () -> Unit,
@@ -75,6 +133,7 @@ fun BrowserFloatingDock(
     onOpenTabs: () -> Unit,
     onOpenMenu: () -> Unit,
     onBookmarkClick: () -> Unit,
+    onCollapseDock: () -> Unit = {},
     onFindQueryChange: (String) -> Unit,
     onFindNext: (Boolean) -> Unit,
     onCloseFindBar: () -> Unit,
@@ -82,31 +141,32 @@ fun BrowserFloatingDock(
 ) {
     val palette = LocalNoorGlassPalette.current
     val focusManager = LocalFocusManager.current
+    val compact = !isHome
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .imePadding()
-            .padding(horizontal = 10.dp, vertical = if (isHome) 10.dp else 6.dp),
+            .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 4.dp else 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier.widthIn(max = 560.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)
         ) {
             AnimatedVisibility(visible = showFindBar) {
                 LiquidGlassCard(
                     strong = true,
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(18.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                            .padding(horizontal = 10.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         BasicTextField(
                             value = findQuery,
@@ -114,7 +174,8 @@ fun BrowserFloatingDock(
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
                                 color = palette.textPrimary,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp
                             ),
                             cursorBrush = SolidColor(palette.accent),
                             decorationBox = { inner ->
@@ -122,14 +183,15 @@ fun BrowserFloatingDock(
                                     Text(
                                         text = "Find in page…",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = palette.textMuted
+                                        color = palette.textMuted,
+                                        fontSize = 13.sp
                                     )
                                 }
                                 inner()
                             },
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(vertical = 8.dp)
+                                .padding(vertical = 6.dp)
                                 .testTag("find_in_page_input")
                         )
                         IconButton(
@@ -139,7 +201,8 @@ fun BrowserFloatingDock(
                             Icon(
                                 imageVector = Icons.Filled.KeyboardArrowUp,
                                 contentDescription = "Previous Match",
-                                tint = palette.textPrimary
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                         IconButton(
@@ -149,7 +212,8 @@ fun BrowserFloatingDock(
                             Icon(
                                 imageVector = Icons.Filled.KeyboardArrowDown,
                                 contentDescription = "Next Match",
-                                tint = palette.textPrimary
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                         IconButton(
@@ -159,7 +223,8 @@ fun BrowserFloatingDock(
                             Icon(
                                 imageVector = Icons.Filled.Close,
                                 contentDescription = "Close Find Bar",
-                                tint = palette.textSecondary
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -168,31 +233,31 @@ fun BrowserFloatingDock(
 
             LiquidGlassCard(
                 strong = true,
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(if (compact) 22.dp else 28.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 4.dp else 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 6.dp)
                 ) {
-                    // Glowing URL / Search Pill
+                    // Compact URL / Search Pill
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(50))
                             .background(palette.textPrimary.copy(alpha = 0.08f))
                             .border(1.dp, palette.glassBorder, RoundedCornerShape(50))
-                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                            .padding(start = if (compact) 10.dp else 14.dp, end = 2.dp, top = 0.dp, bottom = 0.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
                             imageVector = if (isHome) Icons.Filled.Lock else Icons.Filled.Shield,
-                            contentDescription = "HTTPS & AI Shield",
+                            contentDescription = "HTTPS Protection",
                             tint = if (isHome) palette.accent else palette.emerald,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(if (compact) 14.dp else 16.dp)
                         )
                         BasicTextField(
                             value = urlText,
@@ -201,7 +266,7 @@ fun BrowserFloatingDock(
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
                                 color = palette.textPrimary,
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.5.sp
+                                fontSize = if (compact) 12.5.sp else 13.5.sp
                             ),
                             cursorBrush = SolidColor(palette.accent),
                             keyboardOptions = KeyboardOptions(
@@ -220,14 +285,14 @@ fun BrowserFloatingDock(
                                         text = stringResource(R.string.url_bar_placeholder),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = palette.textMuted,
-                                        fontSize = 13.5.sp
+                                        fontSize = if (compact) 12.5.sp else 13.5.sp
                                     )
                                 }
                                 inner()
                             },
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(vertical = 8.dp)
+                                .padding(vertical = if (compact) 6.dp else 8.dp)
                                 .focusRequester(urlFocusRequester)
                                 .testTag("url_input_field")
                         )
@@ -236,14 +301,13 @@ fun BrowserFloatingDock(
                                 onClick = onBookmarkClick,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .size(32.dp)
                                     .testTag("bookmark_page_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.BookmarkBorder,
                                     contentDescription = "Bookmark Current Page",
                                     tint = palette.amber,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
@@ -254,14 +318,13 @@ fun BrowserFloatingDock(
                             },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .size(34.dp)
                                 .testTag("reload_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Refresh,
                                 contentDescription = "Reload Page",
                                 tint = palette.textSecondary,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(if (compact) 16.dp else 18.dp)
                             )
                         }
                     }
@@ -272,6 +335,7 @@ fun BrowserFloatingDock(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val iconSize = if (compact) 19.dp else 22.dp
                         IconButton(
                             onClick = onBack,
                             enabled = canGoBack || !isHome,
@@ -282,7 +346,8 @@ fun BrowserFloatingDock(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Back",
-                                tint = if (canGoBack || !isHome) palette.textPrimary else palette.textMuted.copy(alpha = 0.4f)
+                                tint = if (canGoBack || !isHome) palette.textPrimary else palette.textMuted.copy(alpha = 0.4f),
+                                modifier = Modifier.size(iconSize)
                             )
                         }
 
@@ -296,7 +361,8 @@ fun BrowserFloatingDock(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                 contentDescription = "Forward",
-                                tint = if (canGoForward) palette.textPrimary else palette.textMuted.copy(alpha = 0.4f)
+                                tint = if (canGoForward) palette.textPrimary else palette.textMuted.copy(alpha = 0.4f),
+                                modifier = Modifier.size(iconSize)
                             )
                         }
 
@@ -309,7 +375,8 @@ fun BrowserFloatingDock(
                             Icon(
                                 imageVector = Icons.Filled.Home,
                                 contentDescription = "Home",
-                                tint = palette.accent
+                                tint = palette.accent,
+                                modifier = Modifier.size(iconSize)
                             )
                         }
 
@@ -323,14 +390,15 @@ fun BrowserFloatingDock(
                                 Icon(
                                     imageVector = Icons.Filled.Download,
                                     contentDescription = "Downloads",
-                                    tint = palette.textSecondary
+                                    tint = palette.textSecondary,
+                                    modifier = Modifier.size(iconSize)
                                 )
                             }
                             if (hasActiveDownloads) {
                                 Box(
                                     modifier = Modifier
                                         .padding(top = 10.dp, end = 10.dp)
-                                        .size(8.dp)
+                                        .size(7.dp)
                                         .clip(CircleShape)
                                         .background(palette.accent)
                                 )
@@ -345,15 +413,32 @@ fun BrowserFloatingDock(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(24.dp)
-                                    .border(2.dp, palette.textPrimary, RoundedCornerShape(7.dp)),
+                                    .size(if (compact) 21.dp else 24.dp)
+                                    .border(1.8.dp, palette.textPrimary, RoundedCornerShape(6.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = tabCount.toString(),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.ExtraBold,
+                                    fontSize = if (compact) 10.sp else 11.sp,
                                     color = palette.textPrimary
+                                )
+                            }
+                        }
+
+                        if (showCollapseButton && compact) {
+                            IconButton(
+                                onClick = onCollapseDock,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("collapse_dock_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = stringResource(R.string.collapse_toolbar_cd),
+                                    tint = palette.textSecondary,
+                                    modifier = Modifier.size(iconSize)
                                 )
                             }
                         }
@@ -367,7 +452,8 @@ fun BrowserFloatingDock(
                             Icon(
                                 imageVector = Icons.Filled.MoreVert,
                                 contentDescription = "Browser Menu",
-                                tint = palette.textSecondary
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(iconSize)
                             )
                         }
                     }
