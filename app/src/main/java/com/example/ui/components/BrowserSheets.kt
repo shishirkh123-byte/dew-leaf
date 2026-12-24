@@ -666,6 +666,7 @@ fun BrowserMenuSheet(
     onGoogleSignOut: () -> Unit,
     onSelectProxyRegion: (ProxyRegion) -> Unit,
     onToggleProxy: (ProxyRegion) -> Unit,
+    onSwitchProxyRegion: (ProxyRegion) -> Unit = onToggleProxy,
     onConnectCustomProxy: (String) -> Unit,
     onToggleDesktopSite: () -> Unit,
     onToggleDayNight: () -> Unit,
@@ -903,8 +904,11 @@ fun BrowserMenuSheet(
 
             item(key = "menu_row_1") {
                 val proxySubtitle = when (proxyState.status) {
-                    ProxyStatus.CONNECTED -> "${proxyState.selectedRegion.label} · ${proxyState.latencyMs}ms"
-                    ProxyStatus.CONNECTING -> "Connecting…"
+                    ProxyStatus.CONNECTED -> {
+                        val badge = proxyState.exitCountryCode.ifBlank { proxyState.selectedRegion.label }
+                        "$badge · ${proxyState.latencyMs}ms"
+                    }
+                    ProxyStatus.CONNECTING -> "Verifying…"
                     ProxyStatus.ERROR -> "Retry"
                     ProxyStatus.OFF -> "Off · Tap"
                 }
@@ -1071,7 +1075,7 @@ fun BrowserMenuSheet(
                                         )
                                         .clickable {
                                             onSelectProxyRegion(region)
-                                            if (isConnected) onToggleProxy(region)
+                                            if (isConnected) onSwitchProxyRegion(region)
                                         }
                                         .padding(horizontal = 12.dp, vertical = 6.dp),
                                     contentAlignment = Alignment.Center

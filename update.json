@@ -1,7 +1,7 @@
 {
-  "versionCode": 11,
-  "versionName": "1.1.0",
+  "versionCode": 12,
+  "versionName": "1.1.1",
   "apkUrl": "https://github.com/shishirkh123-byte/dew-leaf/releases/latest",
-  "changelog": "Chrome-style Google account menu, fixed webpage back button & tabs, persistent downloads, stronger Ad Blocker with live count, 1-click free Proxy/VPN option, compact auto-hiding dock, and removed Private Tab & AI Shield.",
+  "changelog": "Fixed Proxy/VPN IP leak (removed silent direct fallback), added real end-to-end HTTPS + exit IP verification with SOCKS5 support, and auto-reloads open tab on proxy toggle.",
   "forceUpdate": false
 }

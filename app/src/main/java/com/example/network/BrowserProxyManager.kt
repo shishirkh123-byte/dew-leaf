@@ -15,12 +15,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.net.InetSocketAddress
-import java.net.Socket
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
@@ -44,6 +46,9 @@ data class ProxyState(
     val selectedRegion: ProxyRegion = ProxyRegion.AUTO,
     val activeProxyRule: String = "",
     val activeDisplayHost: String = "",
+    val exitIp: String = "",
+    val exitCountry: String = "",
+    val exitCountryCode: String = "",
     val latencyMs: Int = 0,
     val isCustom: Boolean = false,
     val isSupported: Boolean = true,
@@ -54,7 +59,10 @@ data class ProxyCandidate(
     val scheme: String,
     val host: String,
     val port: Int,
-    val latencyMs: Int = 0
+    val latencyMs: Int = 0,
+    val exitIp: String = "",
+    val exitCountry: String = "",
+    val exitCountryCode: String = ""
 ) {
     val rule: String get() = "$scheme://$host:$port"
     val display: String get() = "$host:$port"
@@ -62,9 +70,9 @@ data class ProxyCandidate(
 
 class BrowserProxyManager(private val appContext: Context) {
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(7, TimeUnit.SECONDS)
-        .readTimeout(7, TimeUnit.SECONDS)
+    private val directClient = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .build()
 
     private val supported: Boolean
@@ -96,18 +104,23 @@ class BrowserProxyManager(private val appContext: Context) {
             status = ProxyStatus.CONNECTING,
             selectedRegion = region,
             isCustom = false,
-            statusMessage = "Finding fast ${region.label} proxy…"
+            exitIp = "",
+            exitCountry = "",
+            exitCountryCode = "",
+            statusMessage = "Finding verified ${region.label} proxy…"
         )
 
-        val candidates = withContext(Dispatchers.IO) {
-            fetchPublicProxyCandidates(region)
-        }
+        val directIp = withContext(Dispatchers.IO) { fetchDirectPublicIp() }
+        val candidates = withContext(Dispatchers.IO) { fetchPublicProxyCandidates(region) }
         if (candidates.isEmpty()) {
-            val msg = "Could not load free ${region.label} proxy list. Check internet or enter a custom proxy."
+            val msg = "Could not load free ${region.label} proxy list. Check internet or try Custom proxy."
             _state.value = _state.value.copy(
                 status = ProxyStatus.ERROR,
                 activeProxyRule = "",
                 activeDisplayHost = "",
+                exitIp = "",
+                exitCountry = "",
+                exitCountryCode = "",
                 latencyMs = 0,
                 statusMessage = msg
             )
@@ -115,47 +128,58 @@ class BrowserProxyManager(private val appContext: Context) {
         }
 
         _state.value = _state.value.copy(
-            statusMessage = "Testing ${candidates.size} ${region.label} servers…"
+            statusMessage = "Verifying HTTPS tunnel (${candidates.size} ${region.label} servers)…"
         )
 
-        val fastest = withContext(Dispatchers.IO) {
-            probeFastestReachable(candidates)
+        val verified = withContext(Dispatchers.IO) {
+            verifyBestHttpsProxy(candidates, directIp, region)
         }
-        if (fastest == null) {
-            val msg = "No free ${region.label} proxy responded. Try another region, custom proxy, or System VPN."
+        if (verified == null) {
+            val msg = "No free ${region.label} proxy passed real HTTPS check. Try Auto, another region, Custom proxy, or System VPN."
             _state.value = _state.value.copy(
                 status = ProxyStatus.ERROR,
                 activeProxyRule = "",
                 activeDisplayHost = "",
+                exitIp = "",
+                exitCountry = "",
+                exitCountryCode = "",
                 latencyMs = 0,
                 statusMessage = msg
             )
             return Result.failure(IllegalStateException(msg))
         }
 
-        val applied = applyProxyRule(fastest.rule)
+        val applied = applyStrictProxyRule(verified.rule)
         if (!applied) {
             val msg = "WebView rejected proxy rule"
             _state.value = _state.value.copy(
                 status = ProxyStatus.ERROR,
                 activeProxyRule = "",
                 activeDisplayHost = "",
+                exitIp = "",
+                exitCountry = "",
+                exitCountryCode = "",
                 latencyMs = 0,
                 statusMessage = msg
             )
             return Result.failure(IllegalStateException(msg))
         }
 
+        val countryBadge = verified.exitCountryCode.ifBlank { verified.exitCountry.ifBlank { region.label } }
+        val ipLabel = verified.exitIp.ifBlank { verified.display }
         _state.value = _state.value.copy(
             status = ProxyStatus.CONNECTED,
             selectedRegion = region,
-            activeProxyRule = fastest.rule,
-            activeDisplayHost = fastest.display,
-            latencyMs = fastest.latencyMs,
+            activeProxyRule = verified.rule,
+            activeDisplayHost = verified.display,
+            exitIp = verified.exitIp,
+            exitCountry = verified.exitCountry,
+            exitCountryCode = verified.exitCountryCode,
+            latencyMs = verified.latencyMs,
             isCustom = false,
-            statusMessage = "${region.label} · ${fastest.display} (${fastest.latencyMs}ms)"
+            statusMessage = "Verified $countryBadge · $ipLabel (${verified.latencyMs}ms)"
         )
-        return Result.success(fastest)
+        return Result.success(verified)
     }
 
     suspend fun connectCustomProxy(rawInput: String): Result<ProxyCandidate> {
@@ -182,14 +206,15 @@ class BrowserProxyManager(private val appContext: Context) {
 
         _state.value = _state.value.copy(
             status = ProxyStatus.CONNECTING,
-            statusMessage = "Testing ${parsed.display}…"
+            statusMessage = "Verifying HTTPS through ${parsed.display}…"
         )
 
-        val measured = withContext(Dispatchers.IO) {
-            tcpLatencyCheck(parsed, timeoutMs = 3000)
+        val directIp = withContext(Dispatchers.IO) { fetchDirectPublicIp() }
+        val verified = withContext(Dispatchers.IO) {
+            verifyCandidateHttpsTunnel(parsed, directIp, timeoutMs = 5000)
         }
-        if (measured == null) {
-            val msg = "Proxy ${parsed.display} did not respond"
+        if (verified == null) {
+            val msg = "Proxy ${parsed.display} failed HTTPS tunnel check (offline or HTTP-only)"
             _state.value = _state.value.copy(
                 status = ProxyStatus.ERROR,
                 statusMessage = msg
@@ -197,7 +222,7 @@ class BrowserProxyManager(private val appContext: Context) {
             return Result.failure(IllegalStateException(msg))
         }
 
-        val applied = applyProxyRule(measured.rule)
+        val applied = applyStrictProxyRule(verified.rule)
         if (!applied) {
             val msg = "WebView rejected custom proxy rule"
             _state.value = _state.value.copy(
@@ -207,15 +232,20 @@ class BrowserProxyManager(private val appContext: Context) {
             return Result.failure(IllegalStateException(msg))
         }
 
+        val countryBadge = verified.exitCountryCode.ifBlank { "Custom" }
+        val ipLabel = verified.exitIp.ifBlank { verified.display }
         _state.value = _state.value.copy(
             status = ProxyStatus.CONNECTED,
-            activeProxyRule = measured.rule,
-            activeDisplayHost = measured.display,
-            latencyMs = measured.latencyMs,
+            activeProxyRule = verified.rule,
+            activeDisplayHost = verified.display,
+            exitIp = verified.exitIp,
+            exitCountry = verified.exitCountry,
+            exitCountryCode = verified.exitCountryCode,
+            latencyMs = verified.latencyMs,
             isCustom = true,
-            statusMessage = "Custom · ${measured.display} (${measured.latencyMs}ms)"
+            statusMessage = "Verified $countryBadge · $ipLabel (${verified.latencyMs}ms)"
         )
-        return Result.success(measured)
+        return Result.success(verified)
     }
 
     suspend fun disconnect() {
@@ -238,19 +268,25 @@ class BrowserProxyManager(private val appContext: Context) {
             status = ProxyStatus.OFF,
             activeProxyRule = "",
             activeDisplayHost = "",
+            exitIp = "",
+            exitCountry = "",
+            exitCountryCode = "",
             latencyMs = 0,
             isCustom = false,
             statusMessage = "Direct connection"
         )
     }
 
-    private suspend fun applyProxyRule(rule: String): Boolean {
+    /**
+     * Strictly routes WebView HTTP/HTTPS traffic through [rule] with NO `.addDirect()` fallback,
+     * preventing silent IP leaks back to the user's ISP (especially IPv6).
+     */
+    private suspend fun applyStrictProxyRule(rule: String): Boolean {
         return withContext(Dispatchers.Main) {
             runCatching {
                 suspendCancellableCoroutine { cont ->
                     val config = ProxyConfig.Builder()
                         .addProxyRule(rule)
-                        .addDirect()
                         .addBypassRule("localhost")
                         .addBypassRule("127.0.0.1")
                         .addBypassRule("<local>")
@@ -266,26 +302,39 @@ class BrowserProxyManager(private val appContext: Context) {
         }
     }
 
+    private fun fetchDirectPublicIp(): String {
+        return runCatching {
+            val req = Request.Builder().url("https://get.geojs.io/v1/ip/geo.json").build()
+            directClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return ""
+                JSONObject(resp.body?.string().orEmpty()).optString("ip").trim()
+            }
+        }.getOrDefault("")
+    }
+
     private fun fetchPublicProxyCandidates(region: ProxyRegion): List<ProxyCandidate> {
         val results = LinkedHashMap<String, ProxyCandidate>()
         val countryParam = if (region.countryCode.isNotBlank()) "&country=${region.countryCode}" else ""
 
-        // Source 1: ProxyScrape public API (SSL HTTP proxies first)
+        // Source 1: Balanced mix — up to 14 SOCKS5 + up to 14 SSL HTTP proxies from ProxyScrape
+        // (SOCKS5 resolves DNS remotely inside Chromium; SSL HTTP handles HTTPS CONNECT reliably)
         val psUrls = listOf(
-            "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=4500&ssl=yes&anonymity=elite,anonymous$countryParam",
-            "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=4500$countryParam"
+            "socks5" to "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=4500$countryParam",
+            "http" to "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=4500&ssl=yes&anonymity=elite,anonymous$countryParam"
         )
-        for (url in psUrls) {
-            if (results.size >= 16) break
+        for ((scheme, url) in psUrls) {
+            var addedForScheme = 0
             runCatching {
                 val req = Request.Builder().url(url).build()
-                client.newCall(req).execute().use { resp ->
+                directClient.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {
                         val body = resp.body?.string().orEmpty()
-                        body.lineSequence().forEach { rawLine ->
-                            val parsed = parseCustomProxy(rawLine.trim())
-                            if (parsed != null && results.size < 18) {
-                                results.putIfAbsent(parsed.display, parsed)
+                        for (rawLine in body.lineSequence()) {
+                            if (addedForScheme >= 14) break
+                            val clean = rawLine.trim()
+                            val candidate = parseCustomProxy("$scheme://$clean") ?: continue
+                            if (results.putIfAbsent(candidate.rule, candidate) == null) {
+                                addedForScheme++
                             }
                         }
                     }
@@ -293,24 +342,27 @@ class BrowserProxyManager(private val appContext: Context) {
             }
         }
 
-        // Source 2: GeoNode public API fallback
-        if (results.size < 8) {
+        // Source 2: GeoNode public API fallback (both socks5 and http/https)
+        if (results.size < 14) {
             val geoCountry = if (region.countryCode.isNotBlank()) "&country=${region.countryCode}" else ""
-            val geoUrl = "https://proxylist.geonode.com/api/proxy-list?limit=20&page=1&sort_by=lastChecked&sort_type=desc&protocols=http,https$geoCountry"
+            val geoUrl = "https://proxylist.geonode.com/api/proxy-list?limit=30&page=1&sort_by=lastChecked&sort_type=desc&protocols=socks5,https,http$geoCountry"
             runCatching {
                 val req = Request.Builder().url(geoUrl).build()
-                client.newCall(req).execute().use { resp ->
+                directClient.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {
                         val json = JSONObject(resp.body?.string().orEmpty())
                         val data = json.optJSONArray("data")
                         if (data != null) {
                             for (i in 0 until data.length()) {
-                                if (results.size >= 20) break
+                                if (results.size >= 28) break
                                 val obj = data.optJSONObject(i) ?: continue
                                 val ip = obj.optString("ip").trim()
                                 val port = obj.optString("port").trim().toIntOrNull() ?: continue
-                                val parsed = parseCustomProxy("$ip:$port") ?: continue
-                                results.putIfAbsent(parsed.display, parsed)
+                                val protocols = obj.optJSONArray("protocols")
+                                val firstProto = protocols?.optString(0)?.lowercase().orEmpty()
+                                val scheme = if (firstProto.contains("socks5")) "socks5" else "http"
+                                val parsed = parseCustomProxy("$scheme://$ip:$port") ?: continue
+                                results.putIfAbsent(parsed.rule, parsed)
                             }
                         }
                     }
@@ -318,30 +370,94 @@ class BrowserProxyManager(private val appContext: Context) {
             }
         }
 
-        return results.values.toList().take(18)
+        return results.values.toList().take(28)
     }
 
-    private suspend fun probeFastestReachable(candidates: List<ProxyCandidate>): ProxyCandidate? =
-        coroutineScope {
-            val checks = candidates.map { candidate ->
-                async(Dispatchers.IO) {
-                    tcpLatencyCheck(candidate, timeoutMs = 2200)
+    private suspend fun verifyBestHttpsProxy(
+        candidates: List<ProxyCandidate>,
+        directIp: String,
+        requestedRegion: ProxyRegion
+    ): ProxyCandidate? = coroutineScope {
+        val semaphore = Semaphore(12)
+        val checks = candidates.map { candidate ->
+            async(Dispatchers.IO) {
+                semaphore.withPermit {
+                    verifyCandidateHttpsTunnel(candidate, directIp, timeoutMs = 4000)
                 }
             }
-            checks.awaitAll()
-                .filterNotNull()
-                .minByOrNull { it.latencyMs }
+        }
+        val verified = checks.awaitAll().filterNotNull()
+        if (verified.isEmpty()) return@coroutineScope null
+
+        if (requestedRegion.countryCode.isNotBlank()) {
+            val matching = verified.filter {
+                it.exitCountryCode.equals(requestedRegion.countryCode, ignoreCase = true)
+            }
+            if (matching.isNotEmpty()) {
+                return@coroutineScope matching.minByOrNull { it.latencyMs }
+            }
+            // Do not silently claim e.g. USA if the proxy exited elsewhere; return null so UI stays honest.
+            return@coroutineScope null
         }
 
-    private fun tcpLatencyCheck(candidate: ProxyCandidate, timeoutMs: Int): ProxyCandidate? {
-        return runCatching {
-            val start = System.nanoTime()
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress(candidate.host, candidate.port), timeoutMs)
-            }
-            val elapsedMs = ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
-            candidate.copy(latencyMs = elapsedMs)
-        }.getOrNull()
+        verified.minByOrNull { it.latencyMs }
+    }
+
+    private fun verifyCandidateHttpsTunnel(
+        candidate: ProxyCandidate,
+        directIp: String,
+        timeoutMs: Int
+    ): ProxyCandidate? {
+        val proxyType = if (candidate.scheme == "socks5") Proxy.Type.SOCKS else Proxy.Type.HTTP
+        val proxy = Proxy(proxyType, InetSocketAddress(candidate.host, candidate.port))
+        val client = OkHttpClient.Builder()
+            .proxy(proxy)
+            .connectTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            .callTimeout((timeoutMs + 1500).toLong(), TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+
+        // Try GeoJS first (returns real IP + country over HTTPS) then ipwho.is fallback
+        val endpoints = listOf(
+            "https://get.geojs.io/v1/ip/geo.json",
+            "https://ipwho.is/"
+        )
+
+        for (endpoint in endpoints) {
+            val result = runCatching {
+                val start = System.nanoTime()
+                val req = Request.Builder()
+                    .url(endpoint)
+                    .header("User-Agent", "Mozilla/5.0")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val body = resp.body?.string().orEmpty()
+                    val json = JSONObject(body)
+                    if (endpoint.contains("ipwho.is") && json.has("success") && !json.optBoolean("success", true)) {
+                        return@use null
+                    }
+                    val exitIp = json.optString("ip").trim()
+                    if (exitIp.isBlank()) return@use null
+                    // Reject transparent proxies that still leak the user's real direct IP
+                    if (directIp.isNotBlank() && exitIp.equals(directIp, ignoreCase = true)) {
+                        return@use null
+                    }
+                    val countryCode = json.optString("country_code").trim()
+                    val countryName = json.optString("country").trim()
+                    val elapsedMs = ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
+                    candidate.copy(
+                        latencyMs = elapsedMs,
+                        exitIp = exitIp,
+                        exitCountry = countryName,
+                        exitCountryCode = countryCode
+                    )
+                }
+            }.getOrNull()
+            if (result != null) return result
+        }
+        return null
     }
 
     companion object {

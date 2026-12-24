@@ -417,15 +417,16 @@ fun NoorBrowserApp(
         }
     }
 
-    val performSmartBack = remember(viewModel, webViewPoolHolder, activeTab.id) {
+    val performSmartBack = remember(viewModel, webViewPoolHolder) {
         {
-            val wv = webViewPoolHolder.pool[activeTab.id]
+            val currentTab = viewModel.getActiveTab()
+            val wv = webViewPoolHolder.pool[currentTab.id]
             if (wv != null && wv.canGoBack()) {
                 wv.goBack()
-            } else if (activeTab.canGoBack) {
+            } else if (currentTab.canGoBack) {
                 viewModel.navigateBack()
             } else {
-                webViewPoolHolder.requestedUrlByTab.remove(activeTab.id)
+                webViewPoolHolder.requestedUrlByTab.remove(currentTab.id)
                 viewModel.goHome()
             }
         }
@@ -772,6 +773,7 @@ fun NoorBrowserApp(
                 onGoogleSignOut = { viewModel.signOutGoogle() },
                 onSelectProxyRegion = { region -> viewModel.selectProxyRegion(region) },
                 onToggleProxy = { region -> viewModel.toggleProxyConnection(region) },
+                onSwitchProxyRegion = { region -> viewModel.toggleProxyConnection(region, forceReconnect = true) },
                 onConnectCustomProxy = { raw -> viewModel.connectCustomProxy(raw) },
                 onToggleDesktopSite = { viewModel.toggleDesktopSite() },
                 onToggleDayNight = onToggleDayNight,

@@ -253,19 +253,23 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         proxyManager.selectRegion(region)
     }
 
-    fun toggleProxyConnection(region: ProxyRegion = proxyState.value.selectedRegion) {
+    fun toggleProxyConnection(region: ProxyRegion = proxyState.value.selectedRegion, forceReconnect: Boolean = false) {
         val current = proxyState.value
         viewModelScope.launch {
-            if (current.status == ProxyStatus.CONNECTED || current.status == ProxyStatus.CONNECTING) {
+            if (!forceReconnect && (current.status == ProxyStatus.CONNECTED || current.status == ProxyStatus.CONNECTING)) {
                 proxyManager.disconnect()
+                reloadIfWebOpen()
                 showToast("Proxy OFF · Direct connection")
             } else {
-                showToast("Connecting ${region.label} proxy…")
+                showToast("Verifying ${region.label} HTTPS proxy…")
                 val result = proxyManager.connectRegion(region)
                 result.onSuccess { candidate ->
-                    showToast("Proxy ON: ${region.label} (${candidate.latencyMs}ms)")
+                    reloadIfWebOpen()
+                    val code = candidate.exitCountryCode.ifBlank { region.label }
+                    val ip = candidate.exitIp.ifBlank { candidate.display }
+                    showToast("Proxy ON: $code · $ip (${candidate.latencyMs}ms)")
                 }.onFailure { err ->
-                    showToast(err.message ?: "No free proxy responded")
+                    showToast(err.message ?: "No free proxy passed HTTPS check")
                 }
             }
         }
@@ -273,11 +277,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun connectCustomProxy(rawInput: String) {
         viewModelScope.launch {
+            showToast("Verifying custom HTTPS proxy…")
             val result = proxyManager.connectCustomProxy(rawInput)
             result.onSuccess { candidate ->
-                showToast("Custom proxy ON: ${candidate.display} (${candidate.latencyMs}ms)")
+                reloadIfWebOpen()
+                val code = candidate.exitCountryCode.ifBlank { "Custom" }
+                val ip = candidate.exitIp.ifBlank { candidate.display }
+                showToast("Proxy ON: $code · $ip (${candidate.latencyMs}ms)")
             }.onFailure { err ->
-                showToast(err.message ?: "Custom proxy failed")
+                showToast(err.message ?: "Custom proxy failed HTTPS check")
             }
         }
     }
@@ -285,7 +293,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun disconnectProxy() {
         viewModelScope.launch {
             proxyManager.disconnect()
+            reloadIfWebOpen()
             showToast("Proxy OFF · Direct connection")
+        }
+    }
+
+    private fun reloadIfWebOpen() {
+        val tab = getActiveTab()
+        if (tab.url.isNotBlank() && !tab.isBlockedPage) {
+            _webViewCommands.tryEmit(WebViewCommand.Reload(tab.id))
         }
     }
 
