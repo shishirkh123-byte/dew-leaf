@@ -86,6 +86,20 @@ private const val DESKTOP_USER_AGENT =
 
 private const val MAX_RESIDENT_WEBVIEWS = 6
 
+private const val FOCUS_INPUT_SCROLL_JS = """
+(function() {
+  var el = document.activeElement;
+  if (!el) return;
+  var tag = (el.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable) {
+    var rect = el.getBoundingClientRect();
+    if (rect.bottom > window.innerHeight - 12 || rect.top < 0) {
+      el.scrollIntoView({ block: 'center', behavior: 'auto' });
+    }
+  }
+})();
+"""
+
 fun sanitizeChromeUserAgent(rawUa: String): String {
     if (rawUa.isBlank()) return rawUa
     return rawUa
@@ -279,7 +293,17 @@ class PooledWebViewHolder(
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createRawWebView(context: Context, isDesktopSite: Boolean): WebView {
-        return WebView(context).apply {
+        return object : WebView(context) {
+            override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+                super.onSizeChanged(w, h, ow, oh)
+                // When the soft keyboard shrinks the WebView, ensure focused inputs stay visible above the keyboard.
+                if (oh > 0 && h > 0 && oh - h > 120 && hasFocus()) {
+                    post {
+                        evaluateJavascript(FOCUS_INPUT_SCROLL_JS, null)
+                    }
+                }
+            }
+        }.apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT

@@ -37,6 +37,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -73,6 +75,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -587,8 +590,12 @@ fun NoorBrowserApp(
             }
 
             // 2. Main vertical shell: Top Bar (Home only) + Full-screen Home/Web Stage + Bottom Dock
+            // imePadding ensures WebView shrinks above the soft keyboard even when the bottom dock is auto-hidden.
+            val isImeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             Column(
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding()
             ) {
                 if (showNatureBackdrop) {
                     Box(modifier = Modifier.statusBarsPadding()) {
@@ -668,8 +675,8 @@ fun NoorBrowserApp(
                 }
             }
 
-            // 2b. Single Tiny Restore Button when bottom bar auto-hides on websites
-            val showRestorePill = !isHome && settings.autoHideBottomBar && !isDockExpanded && !showFindBar && fullscreenVideoView == null
+            // 2b. Single Tiny Restore Button when bottom bar auto-hides on websites (hidden while typing so it never covers Send buttons)
+            val showRestorePill = !isHome && settings.autoHideBottomBar && !isDockExpanded && !showFindBar && fullscreenVideoView == null && !isImeOpen
             AnimatedVisibility(
                 visible = showRestorePill,
                 enter = fadeIn() + slideInVertically { it / 2 },
@@ -705,7 +712,8 @@ fun NoorBrowserApp(
                 exit = fadeOut(),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 136.dp)
+                    .imePadding()
+                    .padding(bottom = if (isImeOpen) 16.dp else 136.dp)
             ) {
                 Box(
                     modifier = Modifier

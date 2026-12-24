@@ -1,7 +1,7 @@
 {
-  "versionCode": 12,
-  "versionName": "1.1.1",
+  "versionCode": 13,
+  "versionName": "1.1.2",
   "apkUrl": "https://github.com/shishirkh123-byte/dew-leaf/releases/latest",
-  "changelog": "Fixed Proxy/VPN IP leak (removed silent direct fallback), added real end-to-end HTTPS + exit IP verification with SOCKS5 support, and auto-reloads open tab on proxy toggle.",
+  "changelog": "Fixed Singapore proxy discovery (parallel ProxyScrape v4/v2, GeoNode & HTTPS pools with fast verification) and fixed soft keyboard covering webpage text inputs when typing.",
   "forceUpdate": false
 }

@@ -312,65 +312,141 @@ class BrowserProxyManager(private val appContext: Context) {
         }.getOrDefault("")
     }
 
-    private fun fetchPublicProxyCandidates(region: ProxyRegion): List<ProxyCandidate> {
-        val results = LinkedHashMap<String, ProxyCandidate>()
-        val countryParam = if (region.countryCode.isNotBlank()) "&country=${region.countryCode}" else ""
+    private suspend fun fetchPublicProxyCandidates(region: ProxyRegion): List<ProxyCandidate> = coroutineScope {
+        val upperCountry = region.countryCode.uppercase()
+        val lowerCountry = region.countryCode.lowercase()
+        val ps2Country = if (upperCountry.isNotBlank()) "&country=$upperCountry" else ""
+        val ps4Country = if (lowerCountry.isNotBlank()) "&country=$lowerCountry" else ""
+        val maxTotal = if (upperCountry.isNotBlank()) 64 else 40
 
-        // Source 1: Balanced mix — up to 14 SOCKS5 + up to 14 SSL HTTP proxies from ProxyScrape
-        // (SOCKS5 resolves DNS remotely inside Chromium; SSL HTTP handles HTTPS CONNECT reliably)
-        val psUrls = listOf(
-            "socks5" to "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=4500$countryParam",
-            "http" to "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=4500&ssl=yes&anonymity=elite,anonymous$countryParam"
+        val v4Deferred = async(Dispatchers.IO) {
+            fetchTextLines(
+                "https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&proxy_format=protocolipport&format=text&timeout=10000$ps4Country"
+            ).mapNotNull { line ->
+                val clean = line.trim()
+                if (!clean.contains("://")) return@mapNotNull null
+                val scheme = clean.substringBefore("://").lowercase()
+                if (scheme != "socks5" && scheme != "http" && scheme != "https") return@mapNotNull null
+                parseCustomProxy(clean)
+            }
+        }
+
+        val ps2SocksDeferred = async(Dispatchers.IO) {
+            fetchTextLines(
+                "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=10000$ps2Country"
+            ).mapNotNull { line ->
+                parseCustomProxy("socks5://${line.trim()}")
+            }
+        }
+
+        val ps2HttpDeferred = async(Dispatchers.IO) {
+            fetchTextLines(
+                "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=10000$ps2Country"
+            ).mapNotNull { line ->
+                parseCustomProxy("http://${line.trim()}")
+            }
+        }
+
+        val geoNodeDeferred = async(Dispatchers.IO) {
+            fetchGeoNodeCandidates(upperCountry)
+        }
+
+        val dlHttpsDeferred = async(Dispatchers.IO) {
+            if (upperCountry.isBlank()) {
+                emptyList()
+            } else {
+                fetchTextLines(
+                    "https://www.proxy-list.download/api/v1/get?type=https&country=$upperCountry"
+                ).mapNotNull { line ->
+                    parseCustomProxy("http://${line.trim()}")
+                }
+            }
+        }
+
+        val allSources = listOf(
+            v4Deferred.await(),
+            geoNodeDeferred.await(),
+            ps2SocksDeferred.await(),
+            ps2HttpDeferred.await(),
+            dlHttpsDeferred.await()
         )
-        for ((scheme, url) in psUrls) {
-            var addedForScheme = 0
-            runCatching {
-                val req = Request.Builder().url(url).build()
-                directClient.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val body = resp.body?.string().orEmpty()
-                        for (rawLine in body.lineSequence()) {
-                            if (addedForScheme >= 14) break
-                            val clean = rawLine.trim()
-                            val candidate = parseCustomProxy("$scheme://$clean") ?: continue
-                            if (results.putIfAbsent(candidate.rule, candidate) == null) {
-                                addedForScheme++
-                            }
-                        }
-                    }
+
+        val socksList = LinkedHashMap<String, ProxyCandidate>()
+        val httpList = LinkedHashMap<String, ProxyCandidate>()
+        for (source in allSources) {
+            for (candidate in source) {
+                if (candidate.scheme == "socks5") {
+                    socksList.putIfAbsent(candidate.rule, candidate)
+                } else {
+                    httpList.putIfAbsent(candidate.rule, candidate)
                 }
             }
         }
 
-        // Source 2: GeoNode public API fallback (both socks5 and http/https)
-        if (results.size < 14) {
-            val geoCountry = if (region.countryCode.isNotBlank()) "&country=${region.countryCode}" else ""
-            val geoUrl = "https://proxylist.geonode.com/api/proxy-list?limit=30&page=1&sort_by=lastChecked&sort_type=desc&protocols=socks5,https,http$geoCountry"
-            runCatching {
-                val req = Request.Builder().url(geoUrl).build()
-                directClient.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val json = JSONObject(resp.body?.string().orEmpty())
-                        val data = json.optJSONArray("data")
-                        if (data != null) {
-                            for (i in 0 until data.length()) {
-                                if (results.size >= 28) break
-                                val obj = data.optJSONObject(i) ?: continue
-                                val ip = obj.optString("ip").trim()
-                                val port = obj.optString("port").trim().toIntOrNull() ?: continue
-                                val protocols = obj.optJSONArray("protocols")
-                                val firstProto = protocols?.optString(0)?.lowercase().orEmpty()
-                                val scheme = if (firstProto.contains("socks5")) "socks5" else "http"
-                                val parsed = parseCustomProxy("$scheme://$ip:$port") ?: continue
-                                results.putIfAbsent(parsed.rule, parsed)
-                            }
-                        }
+        // Interleave SOCKS5 and HTTP/HTTPS candidates so both protocols get tested evenly right away.
+        val interleaved = ArrayList<ProxyCandidate>(maxTotal)
+        val sIter = socksList.values.iterator()
+        val hIter = httpList.values.iterator()
+        while (interleaved.size < maxTotal && (sIter.hasNext() || hIter.hasNext())) {
+            if (sIter.hasNext()) {
+                interleaved.add(sIter.next())
+            }
+            if (interleaved.size < maxTotal && hIter.hasNext()) {
+                interleaved.add(hIter.next())
+            }
+        }
+        interleaved
+    }
+
+    private fun fetchTextLines(url: String): List<String> {
+        return runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0")
+                .build()
+            directClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                resp.body?.string().orEmpty().lineSequence().toList()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun fetchGeoNodeCandidates(upperCountry: String): List<ProxyCandidate> {
+        val geoCountry = if (upperCountry.isNotBlank()) "&country=$upperCountry" else ""
+        val geoUrl =
+            "https://proxylist.geonode.com/api/proxy-list?limit=60&page=1&sort_by=lastChecked&sort_type=desc&protocols=socks5,https,http$geoCountry"
+        val out = ArrayList<ProxyCandidate>()
+        runCatching {
+            val req = Request.Builder()
+                .url(geoUrl)
+                .header("User-Agent", "Mozilla/5.0")
+                .build()
+            directClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                val json = JSONObject(resp.body?.string().orEmpty())
+                val data = json.optJSONArray("data") ?: return emptyList()
+                for (i in 0 until data.length()) {
+                    val obj = data.optJSONObject(i) ?: continue
+                    val ip = obj.optString("ip").trim()
+                    val port = obj.optString("port").trim().toIntOrNull() ?: continue
+                    val protocols = obj.optJSONArray("protocols") ?: continue
+                    var hasSocks5 = false
+                    var hasHttp = false
+                    for (p in 0 until protocols.length()) {
+                        val proto = protocols.optString(p).lowercase()
+                        if (proto.contains("socks5")) hasSocks5 = true
+                        if (proto.contains("https") || proto == "http") hasHttp = true
+                    }
+                    if (hasSocks5) {
+                        parseCustomProxy("socks5://$ip:$port")?.let { out.add(it) }
+                    }
+                    if (hasHttp) {
+                        parseCustomProxy("http://$ip:$port")?.let { out.add(it) }
                     }
                 }
             }
         }
-
-        return results.values.toList().take(28)
+        return out
     }
 
     private suspend fun verifyBestHttpsProxy(
@@ -378,29 +454,49 @@ class BrowserProxyManager(private val appContext: Context) {
         directIp: String,
         requestedRegion: ProxyRegion
     ): ProxyCandidate? = coroutineScope {
-        val semaphore = Semaphore(12)
-        val checks = candidates.map { candidate ->
+        if (candidates.isEmpty()) return@coroutineScope null
+        val targetCountry = requestedRegion.countryCode
+        val semaphore = Semaphore(18)
+        val bestLock = Any()
+        var bestMatch: ProxyCandidate? = null
+        val firstMatchFound = kotlinx.coroutines.CompletableDeferred<ProxyCandidate?>()
+
+        val jobs = candidates.map { candidate ->
             async(Dispatchers.IO) {
                 semaphore.withPermit {
-                    verifyCandidateHttpsTunnel(candidate, directIp, timeoutMs = 4000)
+                    val verified = verifyCandidateHttpsTunnel(candidate, directIp, timeoutMs = 3800)
+                        ?: return@withPermit
+                    val matchesRegion = targetCountry.isBlank() ||
+                        verified.exitCountryCode.equals(targetCountry, ignoreCase = true)
+                    if (!matchesRegion) return@withPermit
+
+                    synchronized(bestLock) {
+                        val current = bestMatch
+                        if (current == null || verified.latencyMs < current.latencyMs) {
+                            bestMatch = verified
+                        }
+                    }
+                    firstMatchFound.complete(verified)
                 }
             }
         }
-        val verified = checks.awaitAll().filterNotNull()
-        if (verified.isEmpty()) return@coroutineScope null
 
-        if (requestedRegion.countryCode.isNotBlank()) {
-            val matching = verified.filter {
-                it.exitCountryCode.equals(requestedRegion.countryCode, ignoreCase = true)
-            }
-            if (matching.isNotEmpty()) {
-                return@coroutineScope matching.minByOrNull { it.latencyMs }
-            }
-            // Do not silently claim e.g. USA if the proxy exited elsewhere; return null so UI stays honest.
-            return@coroutineScope null
+        val allDone = async(Dispatchers.IO) {
+            jobs.awaitAll()
+            firstMatchFound.complete(null)
         }
 
-        verified.minByOrNull { it.latencyMs }
+        val winner = firstMatchFound.await()
+        if (winner != null) {
+            // Brief grace window so an even faster verified proxy finishing right behind can win.
+            kotlinx.coroutines.delay(450L)
+            allDone.cancel()
+            jobs.forEach { it.cancel() }
+            return@coroutineScope synchronized(bestLock) { bestMatch ?: winner }
+        }
+
+        allDone.await()
+        synchronized(bestLock) { bestMatch }
     }
 
     private fun verifyCandidateHttpsTunnel(
@@ -414,17 +510,19 @@ class BrowserProxyManager(private val appContext: Context) {
             .proxy(proxy)
             .connectTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
-            .callTimeout((timeoutMs + 1500).toLong(), TimeUnit.MILLISECONDS)
+            .callTimeout((timeoutMs + 1200).toLong(), TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(false)
             .build()
 
-        // Try GeoJS first (returns real IP + country over HTTPS) then ipwho.is fallback
+        // Try GeoJS first (returns real IP + country over HTTPS); only try ipwho.is if GeoJS responded
+        // with an HTTP error/bad body, avoiding double timeout penalties on dead proxies.
         val endpoints = listOf(
             "https://get.geojs.io/v1/ip/geo.json",
             "https://ipwho.is/"
         )
 
         for (endpoint in endpoints) {
+            var gotHttpResponse = false
             val result = runCatching {
                 val start = System.nanoTime()
                 val req = Request.Builder()
@@ -432,6 +530,7 @@ class BrowserProxyManager(private val appContext: Context) {
                     .header("User-Agent", "Mozilla/5.0")
                     .build()
                 client.newCall(req).execute().use { resp ->
+                    gotHttpResponse = true
                     if (!resp.isSuccessful) return@use null
                     val body = resp.body?.string().orEmpty()
                     val json = JSONObject(body)
@@ -456,6 +555,7 @@ class BrowserProxyManager(private val appContext: Context) {
                 }
             }.getOrNull()
             if (result != null) return result
+            if (!gotHttpResponse) return null
         }
         return null
     }
