@@ -32,18 +32,26 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import okhttp3.ConnectionPool
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.Dispatcher
+import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.io.RandomAccessFile
+import java.io.IOException
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.UnknownHostException
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
@@ -110,6 +118,35 @@ private class WebViewCookieJar : CookieJar {
     }
 }
 
+private class CachedIpv4FirstDns(
+    private val ttlMs: Long = 10 * 60 * 1000L
+) : Dns {
+    private data class Entry(val addresses: List<InetAddress>, val expiresAtMs: Long)
+
+    private val cache = ConcurrentHashMap<String, Entry>()
+
+    override fun lookup(hostname: String): List<InetAddress> {
+        val now = System.currentTimeMillis()
+        val cached = cache[hostname]
+        if (cached != null && now < cached.expiresAtMs && cached.addresses.isNotEmpty()) {
+            return cached.addresses
+        }
+        return try {
+            val resolved = InetAddress.getAllByName(hostname)
+                .sortedBy { if (it is Inet4Address) 0 else 1 }
+            if (resolved.isNotEmpty()) {
+                cache[hostname] = Entry(resolved, now + ttlMs)
+                resolved
+            } else {
+                cached?.addresses ?: throw UnknownHostException("Empty DNS result for $hostname")
+            }
+        } catch (e: UnknownHostException) {
+            // Serve last-known IP during brief mobile/background DNS hiccups rather than failing mid-download.
+            cached?.addresses?.takeIf { it.isNotEmpty() } ?: throw e
+        }
+    }
+}
+
 class MultiChunkDownloader(
     private val context: Context,
     private val repository: BrowserRepository
@@ -121,15 +158,20 @@ class MultiChunkDownloader(
             .getOrDefault("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
     }
 
+    // Force HTTP/1.1 for parallel Range chunks so OkHttp opens genuinely separate TCP sockets
+    // instead of multiplexing all 8 chunks over a single throttled HTTP/2 connection.
     private val client = OkHttpClient.Builder()
         .cookieJar(WebViewCookieJar())
+        .dns(CachedIpv4FirstDns())
+        .protocols(listOf(Protocol.HTTP_1_1))
         .dispatcher(Dispatcher().apply {
             maxRequests = 64
             maxRequestsPerHost = 16
         })
-        .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+        .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -153,21 +195,39 @@ class MultiChunkDownloader(
                         val parsedStatus = runCatching { DownloadStatus.valueOf(rec.status) }
                             .getOrDefault(DownloadStatus.COMPLETED)
                         val isComplete = parsedStatus == DownloadStatus.COMPLETED
+                        val restoredStatus = if (
+                            parsedStatus == DownloadStatus.DOWNLOADING ||
+                            parsedStatus == DownloadStatus.PROBING ||
+                            parsedStatus == DownloadStatus.MERGING
+                        ) {
+                            DownloadStatus.PAUSED
+                        } else {
+                            parsedStatus
+                        }
+                        val restoredChunks = if (isComplete) {
+                            List(8) { 1f }
+                        } else {
+                            computeSavedChunkProgress(rec.id, rec.totalBytes)
+                        }
+                        val restoredBytes = if (isComplete && rec.downloadedBytes <= 0L && rec.totalBytes > 0L) {
+                            rec.totalBytes
+                        } else if (!isComplete && rec.totalBytes > 0L) {
+                            val diskBytes = computeSavedDiskBytes(rec.id)
+                            maxOf(rec.downloadedBytes, diskBytes).coerceAtMost(rec.totalBytes)
+                        } else {
+                            rec.downloadedBytes
+                        }
                         ActiveDownloadItem(
                             id = rec.id,
                             filename = rec.filename,
                             url = rec.url,
                             mimeType = rec.mimeType,
                             totalBytes = rec.totalBytes,
-                            downloadedBytes = if (isComplete && rec.downloadedBytes <= 0L && rec.totalBytes > 0L) {
-                                rec.totalBytes
-                            } else rec.downloadedBytes,
-                            chunkProgress = if (isComplete) List(8) { 1f } else List(8) { 0f },
+                            downloadedBytes = restoredBytes,
+                            chunkProgress = restoredChunks,
                             speedBytesPerSec = 0L,
                             isMultiThreaded = true,
-                            status = if (parsedStatus == DownloadStatus.DOWNLOADING || parsedStatus == DownloadStatus.PROBING || parsedStatus == DownloadStatus.MERGING) {
-                                DownloadStatus.PAUSED
-                            } else parsedStatus,
+                            status = restoredStatus,
                             localUri = rec.localUri
                         )
                     }
@@ -209,6 +269,8 @@ class MultiChunkDownloader(
         )
 
         _activeDownloads.update { listOf(item) + it }
+        persistItemAsync(item)
+        DownloadForegroundService.startOrSync(context)
         launchDownloadJob(item, effectiveUa, refererUrl, lockFilename = !overrideFilename.isNullOrBlank())
         return item
     }
@@ -216,23 +278,41 @@ class MultiChunkDownloader(
     fun pauseDownload(id: String) {
         jobs[id]?.cancel()
         jobs.remove(id)
+        var updatedItem: ActiveDownloadItem? = null
         _activeDownloads.update { list ->
             list.map {
-                if (it.id == id && (it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.PROBING)) {
-                    it.copy(status = DownloadStatus.PAUSED, speedBytesPerSec = 0L)
+                if (it.id == id && (it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.PROBING || it.status == DownloadStatus.MERGING)) {
+                    it.copy(status = DownloadStatus.PAUSED, speedBytesPerSec = 0L).also { paused ->
+                        updatedItem = paused
+                    }
                 } else it
             }
         }
+        updatedItem?.let { persistItemAsync(it) }
+    }
+
+    fun pauseAllActive() {
+        val activeIds = _activeDownloads.value
+            .filter {
+                it.status == DownloadStatus.PROBING ||
+                    it.status == DownloadStatus.DOWNLOADING ||
+                    it.status == DownloadStatus.MERGING
+            }
+            .map { it.id }
+        activeIds.forEach { pauseDownload(it) }
     }
 
     fun resumeDownload(id: String) {
         val item = _activeDownloads.value.firstOrNull { it.id == id } ?: return
         if (item.status == DownloadStatus.PAUSED || item.status == DownloadStatus.FAILED) {
+            val resumed = item.copy(status = DownloadStatus.PROBING, errorMessage = null)
             _activeDownloads.update { list ->
-                list.map { if (it.id == id) it.copy(status = DownloadStatus.PROBING, errorMessage = null) else it }
+                list.map { if (it.id == id) resumed else it }
             }
+            persistItemAsync(resumed)
+            DownloadForegroundService.startOrSync(context)
             val meta = requestMetaById[id]
-            launchDownloadJob(item, meta?.first ?: defaultBrowserUa, meta?.second, lockFilename = false)
+            launchDownloadJob(resumed, meta?.first ?: defaultBrowserUa, meta?.second, lockFilename = false)
         }
     }
 
@@ -307,17 +387,12 @@ class MultiChunkDownloader(
 
                 val completed = _activeDownloads.value.firstOrNull { it.id == item.id }
                 if (completed != null) {
-                    repository.saveDownloadRecord(
-                        DownloadRecordEntity(
-                            id = completed.id,
-                            filename = completed.filename,
-                            url = completed.url,
-                            totalBytes = completed.totalBytes,
-                            downloadedBytes = completed.downloadedBytes,
-                            status = completed.status.name,
-                            localUri = completed.localUri,
-                            mimeType = completed.mimeType
-                        )
+                    persistItemNow(completed)
+                    DownloadForegroundService.postCompletedNotification(
+                        context = context,
+                        filename = completed.filename,
+                        totalBytes = completed.totalBytes,
+                        id = completed.id
                     )
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -329,6 +404,9 @@ class MultiChunkDownloader(
                         speedBytesPerSec = 0L,
                         errorMessage = e.localizedMessage ?: "Download failed"
                     )
+                }
+                _activeDownloads.value.firstOrNull { it.id == item.id }?.let { failed ->
+                    persistItemNow(failed)
                 }
             } finally {
                 jobs.remove(item.id)
@@ -427,12 +505,19 @@ class MultiChunkDownloader(
 
         val speedMonitorJob = launch {
             var lastBytes = chunkBytesWritten.sumOf { it.get() }
+            var lastTimeNs = System.nanoTime()
+            var smoothedSpeed = 0.0
+            var lastPersistAtMs = System.currentTimeMillis()
             while (isActive) {
-                delay(300)
+                delay(350)
+                val nowNs = System.nanoTime()
+                val elapsedSec = ((nowNs - lastTimeNs).coerceAtLeast(1_000_000L)) / 1_000_000_000.0
+                lastTimeNs = nowNs
                 val nowBytes = chunkBytesWritten.sumOf { it.get() }
                 val delta = (nowBytes - lastBytes).coerceAtLeast(0L)
                 lastBytes = nowBytes
-                val speedPerSec = (delta * 1000L) / 300L
+                val instantSpeed = delta / elapsedSec
+                smoothedSpeed = if (smoothedSpeed <= 0.0) instantSpeed else (smoothedSpeed * 0.65 + instantSpeed * 0.35)
                 val progressList = List(chunkCount) { idx ->
                     val target = chunkTargets[idx].coerceAtLeast(1L)
                     (chunkBytesWritten[idx].get().toFloat() / target.toFloat()).coerceIn(0f, 1f)
@@ -441,8 +526,13 @@ class MultiChunkDownloader(
                     it.copy(
                         downloadedBytes = nowBytes,
                         chunkProgress = progressList,
-                        speedBytesPerSec = speedPerSec
+                        speedBytesPerSec = smoothedSpeed.toLong().coerceAtLeast(0L)
                     )
+                }
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastPersistAtMs >= 3000L) {
+                    lastPersistAtMs = nowMs
+                    _activeDownloads.value.firstOrNull { it.id == item.id }?.let { persistItemAsync(it) }
                 }
             }
         }
@@ -450,35 +540,17 @@ class MultiChunkDownloader(
         try {
             val workers = (0 until chunkCount).map { idx ->
                 async(Dispatchers.IO) {
-                    val existing = chunkBytesWritten[idx].get()
-                    val target = chunkTargets[idx]
-                    if (existing >= target) return@async
-
-                    val resumeFrom = chunkStarts[idx] + existing
-                    val end = chunkEnds[idx]
-                    val partFile = File(chunkDir, "part_$idx.tmp")
-                    val req = buildBrowserRequestBuilder(item.url, userAgent, refererUrl)
-                        .header("Range", "bytes=$resumeFrom-$end")
-                        .build()
-
-                    client.newCall(req).execute().use { resp ->
-                        if (resp.code != 206) {
-                            throw IllegalStateException("HTTP ${resp.code} on chunk $idx")
-                        }
-                        val body = resp.body ?: throw IllegalStateException("Empty body on chunk $idx")
-                        body.byteStream().use { input ->
-                            RandomAccessFile(partFile, "rw").use { raf ->
-                                raf.seek(existing)
-                                val buffer = ByteArray(64 * 1024)
-                                while (isActive) {
-                                    val read = input.read(buffer)
-                                    if (read == -1) break
-                                    raf.write(buffer, 0, read)
-                                    chunkBytesWritten[idx].addAndGet(read.toLong())
-                                }
-                            }
-                        }
-                    }
+                    downloadChunkWithRetry(
+                        url = item.url,
+                        userAgent = userAgent,
+                        refererUrl = refererUrl,
+                        partFile = File(chunkDir, "part_$idx.tmp"),
+                        chunkStart = chunkStarts[idx],
+                        chunkEnd = chunkEnds[idx],
+                        chunkTarget = chunkTargets[idx],
+                        writtenCounter = chunkBytesWritten[idx],
+                        chunkIndex = idx
+                    )
                 }
             }
             workers.awaitAll()
@@ -500,6 +572,71 @@ class MultiChunkDownloader(
         cleanupTempDir(item.id)
         mergedUri
     }
+
+    private suspend fun downloadChunkWithRetry(
+        url: String,
+        userAgent: String,
+        refererUrl: String?,
+        partFile: File,
+        chunkStart: Long,
+        chunkEnd: Long,
+        chunkTarget: Long,
+        writtenCounter: AtomicLong,
+        chunkIndex: Int
+    ) {
+        val retryDelaysMs = longArrayOf(1200L, 2500L, 4500L, 7000L)
+        var attempt = 0
+        while (true) {
+            val existing = if (partFile.exists()) partFile.length().coerceAtMost(chunkTarget) else 0L
+            writtenCounter.set(existing)
+            if (existing >= chunkTarget) return
+
+            val resumeFrom = chunkStart + existing
+            val req = buildBrowserRequestBuilder(url, userAgent, refererUrl)
+                .header("Range", "bytes=$resumeFrom-$chunkEnd")
+                .build()
+
+            try {
+                client.newCall(req).execute().use { resp ->
+                    if (resp.code == 416 && existing >= chunkTarget) return
+                    if (resp.code in listOf(429, 500, 502, 503, 504)) {
+                        throw IOException("Temporary HTTP ${resp.code} on chunk $chunkIndex")
+                    }
+                    if (resp.code != 206) {
+                        throw NonRetryableChunkException("HTTP ${resp.code} on chunk $chunkIndex")
+                    }
+                    val body = resp.body ?: throw IOException("Empty body on chunk $chunkIndex")
+                    body.byteStream().use { input ->
+                        BufferedOutputStream(FileOutputStream(partFile, existing > 0L), 256 * 1024).use { out ->
+                            val buffer = ByteArray(256 * 1024)
+                            while (coroutineContext.isActive) {
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                val remaining = chunkTarget - writtenCounter.get()
+                                if (remaining <= 0L) break
+                                val toWrite = read.toLong().coerceAtMost(remaining).toInt()
+                                out.write(buffer, 0, toWrite)
+                                writtenCounter.addAndGet(toWrite.toLong())
+                            }
+                            out.flush()
+                        }
+                    }
+                }
+                if (writtenCounter.get() >= chunkTarget) return
+                throw IOException("Incomplete chunk $chunkIndex (${writtenCounter.get()}/$chunkTarget)")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: NonRetryableChunkException) {
+                throw e
+            } catch (e: IOException) {
+                if (attempt >= retryDelaysMs.size) throw e
+                delay(retryDelaysMs[attempt])
+                attempt++
+            }
+        }
+    }
+
+    private class NonRetryableChunkException(message: String) : IllegalStateException(message)
 
     private suspend fun downloadSingleStreamWithSystemFallback(
         item: ActiveDownloadItem,
@@ -537,11 +674,18 @@ class MultiChunkDownloader(
 
         val speedJob = launch {
             var lastBytes = 0L
+            var lastTimeNs = System.nanoTime()
+            var smoothedSpeed = 0.0
+            var lastPersistAtMs = System.currentTimeMillis()
             while (isActive) {
-                delay(300)
+                delay(350)
+                val nowNs = System.nanoTime()
+                val elapsedSec = ((nowNs - lastTimeNs).coerceAtLeast(1_000_000L)) / 1_000_000_000.0
+                lastTimeNs = nowNs
                 val nowBytes = writtenCounter.get()
-                val speedPerSec = ((nowBytes - lastBytes).coerceAtLeast(0L) * 1000L) / 300L
+                val instantSpeed = (nowBytes - lastBytes).coerceAtLeast(0L) / elapsedSec
                 lastBytes = nowBytes
+                smoothedSpeed = if (smoothedSpeed <= 0.0) instantSpeed else (smoothedSpeed * 0.65 + instantSpeed * 0.35)
                 val frac = if (resolvedLength > 0) (nowBytes.toFloat() / resolvedLength.toFloat()).coerceIn(0f, 1f) else 0.5f
                 updateItem(item.id) {
                     it.copy(
@@ -549,8 +693,13 @@ class MultiChunkDownloader(
                         totalBytes = resolvedLength,
                         filename = resolvedFilename,
                         chunkProgress = List(8) { frac },
-                        speedBytesPerSec = speedPerSec
+                        speedBytesPerSec = smoothedSpeed.toLong().coerceAtLeast(0L)
                     )
+                }
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastPersistAtMs >= 3000L) {
+                    lastPersistAtMs = nowMs
+                    _activeDownloads.value.firstOrNull { it.id == item.id }?.let { persistItemAsync(it) }
                 }
             }
         }
@@ -572,14 +721,15 @@ class MultiChunkDownloader(
 
                 val body = resp.body ?: throw IllegalStateException("Empty download response")
                 body.byteStream().use { input ->
-                    FileOutputStream(singleFile).use { output ->
-                        val buffer = ByteArray(64 * 1024)
+                    BufferedOutputStream(FileOutputStream(singleFile), 512 * 1024).use { output ->
+                        val buffer = ByteArray(256 * 1024)
                         while (isActive) {
                             val read = input.read(buffer)
                             if (read == -1) break
                             output.write(buffer, 0, read)
                             writtenCounter.addAndGet(read.toLong())
                         }
+                        output.flush()
                     }
                 }
             }
@@ -670,7 +820,7 @@ class MultiChunkDownloader(
         } else {
             mimeType
         }
-        val buffer = ByteArray(64 * 1024)
+        val buffer = ByteArray(512 * 1024)
         val appDownloadsRoot = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
         val itemShareDir = File(appDownloadsRoot, downloadId).apply { mkdirs() }
         val shareFile = File(itemShareDir, safeName)
@@ -801,6 +951,52 @@ class MultiChunkDownloader(
     private fun updateItem(id: String, transform: (ActiveDownloadItem) -> ActiveDownloadItem) {
         _activeDownloads.update { list ->
             list.map { if (it.id == id) transform(it) else it }
+        }
+    }
+
+    private fun persistItemAsync(item: ActiveDownloadItem) {
+        scope.launch {
+            persistItemNow(item)
+        }
+    }
+
+    private suspend fun persistItemNow(item: ActiveDownloadItem) {
+        runCatching {
+            repository.saveDownloadRecord(
+                DownloadRecordEntity(
+                    id = item.id,
+                    filename = item.filename,
+                    url = item.url,
+                    totalBytes = item.totalBytes,
+                    downloadedBytes = item.downloadedBytes,
+                    status = item.status.name,
+                    localUri = item.localUri,
+                    mimeType = item.mimeType
+                )
+            )
+        }
+    }
+
+    private fun computeSavedChunkProgress(id: String, totalBytes: Long): List<Float> {
+        if (totalBytes <= 0L) return List(8) { 0f }
+        val chunkDir = File(context.cacheDir, "dl_$id")
+        if (!chunkDir.exists()) return List(8) { 0f }
+        val chunkSize = totalBytes / 8
+        return List(8) { idx ->
+            val start = idx * chunkSize
+            val end = if (idx == 7) totalBytes - 1 else (start + chunkSize - 1)
+            val target = (end - start + 1).coerceAtLeast(1L)
+            val part = File(chunkDir, "part_$idx.tmp")
+            if (part.exists()) (part.length().toFloat() / target.toFloat()).coerceIn(0f, 1f) else 0f
+        }
+    }
+
+    private fun computeSavedDiskBytes(id: String): Long {
+        val chunkDir = File(context.cacheDir, "dl_$id")
+        if (!chunkDir.exists()) return 0L
+        return (0 until 8).sumOf { idx ->
+            val f = File(chunkDir, "part_$idx.tmp")
+            if (f.exists()) f.length() else 0L
         }
     }
 

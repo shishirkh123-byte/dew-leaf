@@ -26,4 +26,7 @@
     <string name="auto_hide_bar_title">Auto-hide Bar</string>
     <string name="expand_toolbar_cd">Show browser controls</string>
     <string name="collapse_toolbar_cd">Hide browser controls</string>
+    <string name="download_channel_name">File Downloads</string>
+    <string name="download_channel_description">Shows progress and speed for active background downloads</string>
+    <string name="download_pause_all_action">Pause</string>
 </resources>

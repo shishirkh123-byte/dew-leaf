@@ -14,9 +14,9 @@ import com.example.data.local.BrowserRepository
 import com.example.data.local.BrowserSettings
 import com.example.data.local.HistoryEntity
 import com.example.download.ActiveDownloadItem
+import com.example.download.DownloadEngineHolder
 import com.example.download.DownloadOpenResult
 import com.example.download.DownloadStatus
-import com.example.download.MultiChunkDownloader
 import com.example.namaz.NamazNotificationScheduler
 import com.example.namaz.NamazScheduleState
 import com.example.namaz.NamazTimeCalculator
@@ -83,7 +83,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val database = BrowserDatabase.getInstance(application)
     private val repository = BrowserRepository(database.browserDao())
     private val preferences = BrowserPreferences(application)
-    private val downloader = MultiChunkDownloader(application, repository)
+    private val downloader = DownloadEngineHolder.get(application)
     private val aiShield = AiPageShieldService(application)
     private val googleAccountManager = GoogleAccountManager(application)
     private val proxyManager = BrowserProxyManager(application)
